@@ -833,9 +833,10 @@ button.small,
    padding: 36px 32px;
    border-radius: 10px;
    border: 1px solid var(--line);
-   font-family: "Noto Serif KR", "Nanum Myeongjo", "Apple SD Gothic Neo", serif;
-   line-height: var(--reading-line, 1.95);
-   font-size: var(--reading-size, 19px);
+   font-family: "Pretendard", "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
+   line-height: var(--reading-line, 22px);
+   font-size: var(--reading-size, 14px);
+   font-weight: 400;
    white-space: pre-wrap;
    overflow-wrap: anywhere;
    min-height: 240px
@@ -949,8 +950,10 @@ select {
 
 .form .manuscript {
    min-height: 360px;
-   font-family: "Noto Serif KR", serif;
-   font-size: 1rem
+   font-family: "Pretendard", "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
+   font-size: 14px;
+   line-height: 22px;
+   font-weight: 400
 }
 
 .form-grid {
@@ -1159,7 +1162,7 @@ button.room-object.selected{outline:2px solid var(--accent);outline-offset:3px;b
 .post-scroll{display:flex;flex-direction:column;gap:20px}
 .board-post-preview{padding:18px;background:var(--surface);border:1px solid var(--line);border-radius:9px}
 .board-post-preview h3{margin:0 0 6px}
-.post-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.9;font-size:1.04rem}
+.post-body{white-space:pre-wrap;overflow-wrap:anywhere;font-family:"Pretendard","Noto Sans KR","Apple SD Gothic Neo",sans-serif;line-height:22px;font-size:14px;font-weight:400}
 .post-image{margin:12px 0;display:block}
 .post-image img{width:auto;max-width:100%;height:auto;display:block;margin:0 auto}
 .post-image-placeholder{min-height:80px;background:var(--hero);display:grid;place-items:center;padding:12px;color:var(--muted);font-size:.85rem}
@@ -1216,3 +1219,6 @@ button.room-object.selected{outline:2px solid var(--accent);outline-offset:3px;b
 @media(max-width:640px){[data-theme=magic] .cy-left-col{border-bottom-color:#c8e1f0}}
 
 [data-theme=magic] .cover{background:var(--accent)}
+
+/* Consistent post composition typography */
+.form textarea{font-family:"Pretendard","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:14px;line-height:22px;font-weight:400}

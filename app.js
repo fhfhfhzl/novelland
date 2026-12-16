@@ -3,7 +3,7 @@ const cfgDefaults = {...cfg};
 const app = document.querySelector('#app');
 const demo = cfg.demoMode === true;
 const storeKey = 'novel-template-preview-v1';
-const prefsKey = 'novel-template-reader-v1';
+const prefsKey = 'novel-template-reader-v2';
 const cyPrefsKey = 'novel-cyworld-prefs-v1';
 let db, admin = false, siteAdmin = false, membership = null, user = null, toastTimer, routeCounter = 0, dirty = false;
 const $ = (s, base=document) => base.querySelector(s);
@@ -485,7 +485,7 @@ async function workPage(workId){
   const link=c=>'#/read/'+esc(workId)+'/'+esc(c.id);
   return breadcrumb('#/','전체 작품')+'<section class="detail">'+cover(w)+'<div><span class="badge">'+esc(statuses[w.serial_status])+'</span><h1>'+esc(w.title)+'</h1><div class="meta">'+esc(authorDisplay(w))+' · '+esc(w.genre||'소설')+'</div>'+(w.author_profiles?'<div class="author-card" style="display:flex;align-items:center;gap:8px;margin:12px 0">'+(w.author_profiles.avatar_url&&urlSafe(w.author_profiles.avatar_url)?'<img src="'+esc(urlSafe(w.author_profiles.avatar_url))+'" alt="작가 프로필" style="width:42px;height:42px;object-fit:cover;border-radius:50%">':'')+'<span class="meta">'+esc(w.author_profiles.bio||'')+'</span></div>':'')+'<p class="description">'+esc(w.description)+'</p><div class="actions">'+(first?'<a class="button" href="'+link(first)+'">첫 화 읽기</a><a class="button secondary" href="'+link(last)+'">최신 화</a>':'')+(recent?'<a class="button secondary" href="'+link(recent)+'">이어 읽기</a>':'')+'</div></div></section><div class="section-head"><h2>연재 포스트 목록</h2><span class="meta">총 '+cs.length+'화</span></div>'+(cs.length?'<div class="chapter-list">'+cs.map(c=>'<a class="chapter" href="'+link(c)+'"><div><strong class="chapter-title">'+c.number+'화. '+esc(c.title)+'</strong><span class="meta">'+date(c.published_at)+'</span></div><span class="meta">읽기</span></a>').join('')+'</div>':empty('첫 회차를 준비 중입니다.'));
 }
-function prefs(){try{return {...{size:19,line:1.95,theme:'light'},...JSON.parse(localStorage.getItem(prefsKey)||'{}')}}catch{return {size:19,line:1.95,theme:'light'}}}
+function prefs(){try{return {...{size:14,line:22,theme:'light'},...JSON.parse(localStorage.getItem(prefsKey)||'{}')}}catch{return {size:14,line:22,theme:'light'}}}
 async function readPage(workId,chapterId){
   const w=await api.work(workId);if(!w)return empty('공개된 작품을 찾을 수 없습니다.');
   const cs=await api.chapters(workId);const c=await api.chapter(workId,chapterId);
@@ -493,13 +493,13 @@ async function readPage(workId,chapterId){
   try{localStorage.setItem('last:'+workId,chapterId)}catch{}
   const index=cs.findIndex(x=>x.id===chapterId);
   const link=x=>'#/read/'+esc(workId)+'/'+esc(x.id);
-  return '<article class="reader">'+breadcrumb('#/work/'+esc(workId),w.title)+'<header class="reader-head"><div class="meta">'+esc(w.title)+'</div><h1>'+c.number+'화. '+esc(c.title)+'</h1><div class="meta">'+date(c.published_at)+'</div><div class="reader-settings"><button class="secondary small" data-font="-1" aria-label="글자 크기 줄이기">가−</button><button class="secondary small" data-font="1" aria-label="글자 크기 늘리기">가+</button><div class="inline-controls"><select id="line-pref" aria-label="줄 간격"><option value="1.65">좁게</option><option value="1.95">보통</option><option value="2.2">넓게</option></select><select id="theme-pref" aria-label="읽기 배경"><option value="light">밝은 배경</option><option value="sepia">따뜻한 배경</option><option value="dark">어두운 배경</option></select></div></div></header><div class="reader-sheet">'+esc(c.body)+'</div><div class="reader-nav">'+(index>0?'<a class="button secondary" href="'+link(cs[index-1])+'">이전 화</a>':'<span></span>')+'<a class="button secondary" href="#/work/'+esc(workId)+'">목록</a>'+(index>=0&&index<cs.length-1?'<a class="button" href="'+link(cs[index+1])+'">다음 화</a>':'<span></span>')+'</div></article>';
+  return '<article class="reader">'+breadcrumb('#/work/'+esc(workId),w.title)+'<header class="reader-head"><div class="meta">'+esc(w.title)+'</div><h1>'+c.number+'화. '+esc(c.title)+'</h1><div class="meta">'+date(c.published_at)+'</div><div class="reader-settings"><button class="secondary small" data-font="-1" aria-label="글자 크기 줄이기">가−</button><button class="secondary small" data-font="1" aria-label="글자 크기 늘리기">가+</button><div class="inline-controls"><select id="line-pref" aria-label="줄 간격"><option value="18">좁게</option><option value="22">보통</option><option value="28">넓게</option></select><select id="theme-pref" aria-label="읽기 배경"><option value="light">밝은 배경</option><option value="sepia">따뜻한 배경</option><option value="dark">어두운 배경</option></select></div></div></header><div class="reader-sheet">'+esc(c.body)+'</div><div class="reader-nav">'+(index>0?'<a class="button secondary" href="'+link(cs[index-1])+'">이전 화</a>':'<span></span>')+'<a class="button secondary" href="#/work/'+esc(workId)+'">목록</a>'+(index>=0&&index<cs.length-1?'<a class="button" href="'+link(cs[index+1])+'">다음 화</a>':'<span></span>')+'</div></article>';
 }
 function bindReader(){
   const reader=$('.reader');if(!reader)return;
   let p=prefs();
-  function apply(){reader.style.setProperty('--reading-size',Math.max(15,Math.min(30,Number(p.size)||19))+'px');reader.style.setProperty('--reading-line',Number(p.line)||1.95);reader.dataset.readingTheme=p.theme;$('#line-pref').value=p.line;$('#theme-pref').value=p.theme;try{localStorage.setItem(prefsKey,JSON.stringify(p))}catch{}}
-  app.querySelectorAll('[data-font]').forEach(b=>b.onclick=()=>{p.size=Math.max(15,Math.min(30,Number(p.size)+Number(b.dataset.font)));apply()});
+  function apply(){reader.style.setProperty('--reading-size',Math.max(14,Math.min(30,Number(p.size)||14))+'px');reader.style.setProperty('--reading-line',Math.round((Number(p.line)||22)*Math.max(14,Math.min(30,Number(p.size)||14))/14*100)/100+'px');reader.dataset.readingTheme=p.theme;$('#line-pref').value=p.line;$('#theme-pref').value=p.theme;try{localStorage.setItem(prefsKey,JSON.stringify(p))}catch{}}
+  app.querySelectorAll('[data-font]').forEach(b=>b.onclick=()=>{p.size=Math.max(14,Math.min(30,Number(p.size)+Number(b.dataset.font)));apply()});
   $('#line-pref').onchange=e=>{p.line=Number(e.target.value);apply()};$('#theme-pref').onchange=e=>{p.theme=e.target.value;apply()};apply();
 }
 function loginPage(){

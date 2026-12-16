@@ -28,7 +28,7 @@
       const age=Math.max(0,now-p.born),t=age/p.life,s=p.size*(1-t*.65);
       ctx.save();ctx.translate(p.x+p.vx*age,p.y+p.vy*age);ctx.rotate(p.rotation);
       ctx.globalAlpha=Math.min(1,(1-t)*1.6);
-      ctx.fillStyle='#fff';ctx.shadowColor='#8b86d1';ctx.shadowBlur=5;
+      ctx.fillStyle='#fff';ctx.shadowColor='#81b4d4';ctx.shadowBlur=5;
       ctx.beginPath();ctx.moveTo(0,-s);ctx.quadraticCurveTo(s*.15,-s*.15,s,0);
       ctx.quadraticCurveTo(s*.15,s*.15,0,s);ctx.quadraticCurveTo(-s*.15,s*.15,-s,0);
       ctx.quadraticCurveTo(-s*.15,-s*.15,0,-s);ctx.fill();ctx.restore();

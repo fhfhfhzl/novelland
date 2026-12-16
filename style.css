@@ -1176,43 +1176,43 @@ button.room-object.selected{outline:2px solid var(--accent);outline-offset:3px;b
 @media(max-width:640px){.board-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.post-gallery{grid-template-columns:repeat(2,minmax(0,1fr))}.post-detail{padding:10px}.post-image-editor{grid-template-columns:repeat(2,minmax(0,1fr))}.post-image-tile .inline-controls{gap:3px}}
 
 
-/* Magical girl — retro pastel glass, without static star decorations */
+/* Magical girl — white and sky-blue glass, without static star decorations */
 [data-theme=magic] {
-  --bg:#b4c9ed; --grid-line:transparent; --surface:#fffdfd;
-  --soft-panel:#f6f0f9; --ink:#292438; --muted:#675b78;
-  --line:#dcd0e8; --accent:#825b9e; --accentText:#fff;
-  --hero:#edf0fc; --shadow:0 18px 55px #544a8530;
-  --reader-bg:#fffdfd; --reader-ink:#292438;
+  --bg:#a9cde4; --grid-line:transparent; --surface:#ffffff;
+  --soft-panel:#eef7fc; --ink:#182d3d; --muted:#506a80;
+  --line:#c5deed; --accent:#397da9; --accentText:#fff;
+  --hero:#e6f3fc; --shadow:0 18px 55px #3b759526;
+  --reader-bg:#ffffff; --reader-ink:#182d3d;
 }
 [data-theme=magic] body {
-  background-image:radial-gradient(ellipse at 12% 0%,#fce6f4 0%,transparent 52%),
-    radial-gradient(ellipse at 93% 22%,#d2c2f4 0%,transparent 48%),
-    linear-gradient(130deg,transparent 0%,#e6f1ffb0 58%,#f8e3ee80 100%);
+  background-image:radial-gradient(ellipse at 12% 0%,#ffffffc9 0%,transparent 52%),
+    radial-gradient(ellipse at 93% 22%,#d9f2ff 0%,transparent 48%),
+    linear-gradient(130deg,transparent 0%,#e6f5ffb0 58%,#d6efff80 100%);
   background-attachment:fixed; background-size:cover;
 }
 [data-theme=magic] .cy-outer-frame {
-  border:1px solid #fff9; border-radius:22px;
-  background:linear-gradient(135deg,#f8c9e3 0%,#d9c9f8 43%,#b3cdeb 100%);
-  box-shadow:0 0 0 1px #b2a3d754,inset 0 1px 1px #fff, var(--shadow);
+  border:1px solid #fff9; border-radius:22px; backdrop-filter:blur(16px);
+  background:linear-gradient(135deg,#ffffff8c 0%,#e4f4ff70 43%,#d0e9fa42 100%);
+  box-shadow:0 0 0 1px #8ab7d040,inset 0 1px 1px #fff, var(--shadow);
 }
-[data-theme=magic] .cy-top-bar{color:#493554}
+[data-theme=magic] .cy-top-bar{color:#284c65}
 [data-theme=magic] .cy-counter{background:#ffffff52;border-color:#ffffff9c}
-[data-theme=magic] .cy-mini-btn{border:1px solid #fff; background:#ffffffa8;color:#493554}
-[data-theme=magic] .cy-binder-body{border-color:#ffffffc0;border-radius:14px;box-shadow:0 4px 18px #7457a012}
-[data-theme=magic] .cy-left-col{background:linear-gradient(160deg,#f9eff8,#edf2fc);border-right-color:#e9d7ee}
+[data-theme=magic] .cy-mini-btn{border:1px solid #fff; background:#ffffffa8;color:#284c65}
+[data-theme=magic] .cy-binder-body{background:#ffffffc9;border-color:#ffffffc0;border-radius:14px;box-shadow:0 4px 18px #5182a619}
+[data-theme=magic] .cy-left-col{background:linear-gradient(160deg,#ffffff91,#e8f5ff9e);border-right-color:#c8e1f0}
 [data-theme=magic] .cy-card,[data-theme=magic] .cy-box,[data-theme=magic] .cy-miniroom{
-  border-color:var(--line);border-radius:13px;box-shadow:0 3px 16px #6653930c
+  background:#ffffffd4;border-color:var(--line);border-radius:13px;box-shadow:0 3px 16px #5182a60c
 }
-[data-theme=magic] .cy-bgm-card{background:linear-gradient(155deg,#fffdfd,#f0eefb)}
-[data-theme=magic] .cy-avatar-box{background:linear-gradient(145deg,#fce6f1,#e5edff)}
-[data-theme=magic] .cy-avatar-box #avatar-initial{background:linear-gradient(145deg,#c581ad,#8c81be)}
-[data-theme=magic] .cy-tab{background:linear-gradient(140deg,#fffafd,#e9e6f8);color:#493554;border-color:#d9cee8}
+[data-theme=magic] .cy-bgm-card{background:linear-gradient(155deg,#ffffffde,#ecf7ff8c);backdrop-filter:blur(12px)}
+[data-theme=magic] .cy-avatar-box{background:linear-gradient(145deg,#ffffff,#dfedfa)}
+[data-theme=magic] .cy-avatar-box #avatar-initial{background:linear-gradient(145deg,#acd8ef,#4183ac)}
+[data-theme=magic] .cy-tab{background:linear-gradient(140deg,#ffffffdf,#e7f4fcdb);color:#284c65;border-color:#c5deed}
 [data-theme=magic] .cy-tab.active{background:var(--accent);color:var(--accentText);border-color:var(--accent)}
-[data-theme=magic] .cy-box-title{border-bottom-color:#e8dced}
-[data-theme=magic] .cy-miniroom-bar{background:linear-gradient(90deg,#f7eafa,#e9effc)}
-[data-theme=magic] .board-tile{background:linear-gradient(145deg,#fff,#fbf6ff)}
-[data-theme=magic] .board-tile:hover{box-shadow:0 4px 16px #9476b820}
-[data-theme=magic] .footer{color:#51466d}
+[data-theme=magic] .cy-box-title{border-bottom-color:#d4e7f2}
+[data-theme=magic] .cy-miniroom-bar{background:linear-gradient(90deg,#f5fbff,#e3f1fa)}
+[data-theme=magic] .board-tile{background:linear-gradient(145deg,#fff,#f5fbff)}
+[data-theme=magic] .board-tile:hover{box-shadow:0 4px 16px #5182a620}
+[data-theme=magic] .footer{color:#36576f}
 #cursor-starlight{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2147483647}
 @media(prefers-reduced-motion:reduce),(pointer:coarse){#cursor-starlight{display:none}}
-@media(max-width:640px){[data-theme=magic] .cy-left-col{border-bottom-color:#e9d7ee}}
+@media(max-width:640px){[data-theme=magic] .cy-left-col{border-bottom-color:#c8e1f0}}

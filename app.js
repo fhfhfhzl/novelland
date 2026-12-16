@@ -1,0 +1,230 @@
+const cfg = window.NOVEL_CONFIG || {};
+const app = document.querySelector('#app');
+const demo = cfg.demoMode === true;
+const storeKey = 'novel-template-preview-v1';
+const prefsKey = 'novel-template-reader-v1';
+let db, admin = false, user = null, toastTimer, routeCounter = 0, dirty = false;
+const $ = (s, base=document) => base.querySelector(s);
+const esc = (v='') => String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const id = () => crypto.randomUUID ? crypto.randomUUID() : String(Date.now())+Math.random().toString(36).slice(2);
+const date = v => v ? new Date(v).toLocaleDateString('ko-KR') : '';
+const now = () => new Date().toISOString();
+const statuses = {ongoing:'연재 중',completed:'완결',paused:'휴재',draft:'임시저장',published:'공개'};
+const value = (name, form) => String(new FormData(form).get(name) ?? '');
+function urlSafe(url) {
+  try { const u=new URL(url); return ['https:','http:'].includes(u.protocol)?u.href:''; } catch { return ''; }
+}
+function cover(work) {
+  const url = urlSafe(work.cover_url);
+  return '<div class="cover"><div class="cover-placeholder"><span>'+esc(work.title)+'</span><small>'+esc(cfg.authorName||'작가')+'</small></div>'+(url?'<img alt="'+esc(work.title)+' 표지" src="'+esc(url)+'" loading="lazy">':'')+'</div>';
+}
+function toast(m) { const el=$('#toast'); el.textContent=m; el.classList.add('visible'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.classList.remove('visible'),3000); }
+function formatError(err) { return err?.message || String(err); }
+function checked(result) { if(result.error) throw result.error; return result.data; }
+function readLocal() {
+  const saved=localStorage.getItem(storeKey);
+  if(saved) return JSON.parse(saved);
+  const sample={
+    works:[{id:'demo-work',title:'예시 작품',description:'작품 제목, 소개, 장르와 표지를 원하는 내용으로 바꿔 보세요. 이 작품은 실제 발행되지 않는 템플릿 예시입니다.',genre:'판타지',cover_url:'',serial_status:'ongoing',visibility:'published',created_at:now(),updated_at:now()}],
+    chapters:[{id:'demo-chapter',work_id:'demo-work',number:1,title:'예시 회차',body:'이것은 소설 뷰어의 예시 문장입니다.\n\n관리 화면에서 실제 원고를 작성하고, 임시저장하거나 발행하는 흐름을 연습할 수 있습니다.\n\nSupabase를 연결하면 이 예시 데이터 대신 실제 데이터베이스의 작품이 표시됩니다.',status:'published',published_at:now(),created_at:now(),updated_at:now()}]
+  };
+  localStorage.setItem(storeKey,JSON.stringify(sample)); return sample;
+}
+function writeLocal(data) { localStorage.setItem(storeKey,JSON.stringify(data)); }
+const api = {
+  async works(all=false) {
+    if(demo) return readLocal().works.filter(w=>all||w.visibility==='published').sort((a,b)=>b.updated_at.localeCompare(a.updated_at));
+    let q=db.from('works').select('*').order('updated_at',{ascending:false});
+    if(!all) q=q.eq('visibility','published');
+    return checked(await q);
+  },
+  async work(workId, all=false) {
+    if(demo) return (await this.works(all)).find(w=>w.id===workId)||null;
+    let q=db.from('works').select('*').eq('id',workId);
+    if(!all) q=q.eq('visibility','published');
+    return checked(await q.maybeSingle());
+  },
+  async chapters(workId,all=false,body=false) {
+    if(demo) {const d=readLocal(); if(!all&&!d.works.some(w=>w.id===workId&&w.visibility==='published'))return [];return d.chapters.filter(c=>c.work_id===workId&&(all||c.status==='published')).sort((a,b)=>a.number-b.number);}
+    let q=db.from('chapters').select(body?'*':'id,work_id,number,title,status,published_at,updated_at').eq('work_id',workId).order('number');
+    if(!all) q=q.eq('status','published');
+    return checked(await q);
+  },
+  async chapter(workId,chapterId,all=false) {
+    if(demo) return (await this.chapters(workId,all,true)).find(c=>c.id===chapterId)||null;
+    let q=db.from('chapters').select('*').eq('work_id',workId).eq('id',chapterId);
+    if(!all) q=q.eq('status','published');
+    return checked(await q.maybeSingle());
+  },
+  async save(table,record,existing) {
+    if(!admin) throw Error('작가 권한이 필요합니다.');
+    if(demo) {
+      const d=readLocal(), rows=d[table];
+      const next={...record,id:existing||id(),updated_at:now()};
+      if(table==='chapters' && rows.some(c=>c.id!==next.id&&c.work_id===next.work_id&&c.number===next.number)) throw Error('같은 회차 번호가 이미 있습니다.');
+      const index=rows.findIndex(r=>r.id===next.id);
+      if(index>=0) rows[index]={...rows[index],...next}; else rows.push({...next,created_at:now()});
+      writeLocal(d);return next;
+    }
+    const q=existing?db.from(table).update(record).eq('id',existing):db.from(table).insert(record);
+    return checked(await q.select().single());
+  },
+  async remove(table,rowId) {
+    if(!admin) throw Error('작가 권한이 필요합니다.');
+    if(demo) {
+      const d=readLocal(); d[table]=d[table].filter(r=>r.id!==rowId);
+      if(table==='works') d.chapters=d.chapters.filter(c=>c.work_id!==rowId);
+      writeLocal(d); return;
+    }
+    checked(await db.from(table).delete().eq('id',rowId).select('id').single());
+  },
+  async upload(file) {
+    if(!admin||demo||!user) throw Error('표지 업로드는 실제 작가 로그인 후 사용할 수 있습니다.');
+    const types={'image/png':'png','image/jpeg':'jpg','image/webp':'webp'};
+    if(!types[file.type]||file.size>5*1024*1024) throw Error('5MB 이하 PNG, JPG, WebP만 업로드할 수 있습니다.');
+    const path=user.id+'/'+id()+'.'+types[file.type];
+    checked(await db.storage.from('covers').upload(path,file,{contentType:file.type,upsert:false}));
+    return db.storage.from('covers').getPublicUrl(path).data.publicUrl;
+  }
+};
+function go(hash) { dirty=false; if(location.hash===hash) render(); else location.hash=hash; }
+function show(html) { app.innerHTML=html; document.title=(cfg.siteName||'Novel Land'); }
+function breadcrumb(href,label){return '<a class="breadcrumb" href="'+href+'">‹ '+esc(label)+'</a>'}
+function message(text) { show('<div class="empty">'+esc(text)+'</div>'); }
+function bad(error){show('<div class="panel"><h1>불러오지 못했습니다</h1><p class="error">'+esc(formatError(error))+'</p><button id="retry">다시 시도</button></div>');$('#retry').onclick=render;}
+function empty(text){return '<div class="empty">'+esc(text)+'</div>'}
+function coverErrors(){app.querySelectorAll('.cover img').forEach(im=>{im.addEventListener('error',()=>im.remove());if(im.complete&&!im.naturalWidth)im.remove()})}
+async function home(){
+  const works=await api.works();
+  return '<section class="hero"><h1>'+esc(cfg.siteName||'Novel Land')+'</h1><p>'+esc(cfg.tagline||'이야기가 머무는 곳')+'</p></section><div class="section-head"><h2>작품 목록</h2><span class="meta">'+works.length+'개 작품</span></div>'+(works.length?'<div class="library">'+works.map(w=>'<a class="book" href="#/work/'+esc(w.id)+'">'+cover(w)+'<div class="book-info"><span class="badge">'+esc(statuses[w.serial_status])+'</span><h3>'+esc(w.title)+'</h3><div class="meta">'+esc(w.genre||'장르 미지정')+'</div><p class="description">'+esc(w.description)+'</p></div></a>').join('')+'</div>':empty('아직 공개된 작품이 없습니다.'));
+}
+async function workPage(workId){
+  const w=await api.work(workId); if(!w)return empty('공개된 작품을 찾을 수 없습니다.');
+  const cs=await api.chapters(workId);
+  const first=cs[0],last=cs.at(-1);
+  let saved='';try{saved=localStorage.getItem('last:'+workId)||''}catch{}
+  const recent=cs.find(c=>c.id===saved);
+  const link=c=>'#/read/'+esc(workId)+'/'+esc(c.id);
+  return breadcrumb('#/','전체 작품')+'<section class="detail">'+cover(w)+'<div><span class="badge">'+esc(statuses[w.serial_status])+'</span><h1>'+esc(w.title)+'</h1><div class="meta">'+esc(cfg.authorName||'작가')+' · '+esc(w.genre||'소설')+'</div><p class="description">'+esc(w.description)+'</p><div class="actions">'+(first?'<a class="button" href="'+link(first)+'">첫 화 읽기</a><a class="button secondary" href="'+link(last)+'">최신 화</a>':'')+(recent?'<a class="button secondary" href="'+link(recent)+'">이어 읽기</a>':'')+'</div></div></section><div class="section-head"><h2>회차 목록</h2><span class="meta">총 '+cs.length+'화</span></div>'+(cs.length?'<div class="chapter-list">'+cs.map(c=>'<a class="chapter" href="'+link(c)+'"><div><strong class="chapter-title">'+c.number+'화. '+esc(c.title)+'</strong><span class="meta">'+date(c.published_at)+'</span></div><span class="meta">읽기</span></a>').join('')+'</div>':empty('첫 회차를 준비 중입니다.'));
+}
+function prefs(){try{return {...{size:19,line:1.95,theme:'light'},...JSON.parse(localStorage.getItem(prefsKey)||'{}')}}catch{return {size:19,line:1.95,theme:'light'}}}
+async function readPage(workId,chapterId){
+  const w=await api.work(workId);if(!w)return empty('공개된 작품을 찾을 수 없습니다.');
+  const cs=await api.chapters(workId);const c=await api.chapter(workId,chapterId);
+  if(!c)return empty('공개된 회차를 찾을 수 없습니다.');
+  try{localStorage.setItem('last:'+workId,chapterId)}catch{}
+  const index=cs.findIndex(x=>x.id===chapterId);
+  const link=x=>'#/read/'+esc(workId)+'/'+esc(x.id);
+  return '<article class="reader">'+breadcrumb('#/work/'+esc(workId),w.title)+'<header class="reader-head"><div class="meta">'+esc(w.title)+'</div><h1>'+c.number+'화. '+esc(c.title)+'</h1><div class="meta">'+date(c.published_at)+'</div><div class="reader-settings"><button class="secondary small" data-font="-1" aria-label="글자 크기 줄이기">가−</button><button class="secondary small" data-font="1" aria-label="글자 크기 늘리기">가+</button><div class="inline-controls"><select id="line-pref" aria-label="줄 간격"><option value="1.65">좁게</option><option value="1.95">보통</option><option value="2.2">넓게</option></select><select id="theme-pref" aria-label="읽기 배경"><option value="light">밝은 배경</option><option value="sepia">따뜻한 배경</option><option value="dark">어두운 배경</option></select></div></div></header><div class="reader-sheet">'+esc(c.body)+'</div><div class="reader-nav">'+(index>0?'<a class="button secondary" href="'+link(cs[index-1])+'">이전 화</a>':'<span></span>')+'<a class="button secondary" href="#/work/'+esc(workId)+'">목록</a>'+(index>=0&&index<cs.length-1?'<a class="button" href="'+link(cs[index+1])+'">다음 화</a>':'<span></span>')+'</div></article>';
+}
+function bindReader(){
+  const reader=$('.reader');if(!reader)return;
+  let p=prefs();
+  function apply(){reader.style.setProperty('--reading-size',Math.max(15,Math.min(30,Number(p.size)||19))+'px');reader.style.setProperty('--reading-line',Number(p.line)||1.95);reader.dataset.readingTheme=p.theme;$('#line-pref').value=p.line;$('#theme-pref').value=p.theme;try{localStorage.setItem(prefsKey,JSON.stringify(p))}catch{}}
+  app.querySelectorAll('[data-font]').forEach(b=>b.onclick=()=>{p.size=Math.max(15,Math.min(30,Number(p.size)+Number(b.dataset.font)));apply()});
+  $('#line-pref').onchange=e=>{p.line=Number(e.target.value);apply()};$('#theme-pref').onchange=e=>{p.theme=e.target.value;apply()};apply();
+}
+function loginPage(){return '<div class="editor"><h1>작가 로그인</h1><section class="panel"><form id="login" class="form"><label>이메일<input name="email" type="email" required autocomplete="username"></label><label>비밀번호<input name="password" type="password" required autocomplete="current-password"></label><button type="submit">로그인</button><div class="error" role="alert"></div></form></section></div>';}
+async function checkAuthor(){
+  if(demo){admin=true;return;}
+  const session=checked(await db.auth.getSession()).session;
+  user=session?.user||null;
+  admin=!!user&&checked(await db.rpc('is_author'))===true;
+}
+function bindLogin(){
+  const form=$('#login');if(!form)return;
+  form.onsubmit=async e=>{e.preventDefault();const button=$('button',form);button.disabled=true;try{
+    checked(await db.auth.signInWithPassword({email:value('email',form),password:value('password',form)}));await checkAuthor();
+    if(!admin){await db.auth.signOut();user=null;throw Error('등록된 작가 계정이 아닙니다.');}
+    toast('로그인했습니다.');go('#/admin');
+  }catch(err){$('.error',form).textContent=formatError(err);}finally{button.disabled=false}};
+}
+async function adminPage(){
+  const works=await api.works(true);
+  return '<div class="admin-top"><h1>작가 공간</h1>'+(demo?'<span class="badge">로컬 미리보기</span>':'<button id="logout" class="secondary small">로그아웃</button>')+'</div>'+(demo?'<p class="notice">현재 작업은 이 브라우저에만 저장됩니다. 실제 연재는 config.js의 demoMode를 false로 설정하세요.</p>':'')+'<div class="section-head"><h2>내 작품</h2><a class="button" href="#/admin/work/new">새 작품</a></div>'+(works.length?'<div class="admin-list">'+works.map(w=>'<div class="admin-row"><div><h3>'+esc(w.title)+'</h3><span class="badge">'+esc(statuses[w.visibility])+'</span> <span class="meta">'+esc(statuses[w.serial_status])+' · '+date(w.updated_at)+'</span></div><div class="inline-controls"><a class="button secondary small" href="#/admin/work/'+esc(w.id)+'">작품 설정</a><a class="button small" href="#/admin/chapters/'+esc(w.id)+'">회차 관리</a></div></div>').join('')+'</div>':empty('새 작품을 등록해 연재를 시작하세요.'));
+}
+function options(items,current){return Object.entries(items).map(([v,l])=>'<option value="'+v+'" '+(v===current?'selected':'')+'>'+esc(l)+'</option>').join('')}
+async function workEditor(workId){
+  const w=workId==='new'?null:await api.work(workId,true);if(workId!=='new'&&!w)return empty('작품이 없습니다.');
+  return '<div class="editor">'+breadcrumb('#/admin','작가 공간')+'<h1>'+(w?'작품 설정':'새 작품 등록')+'</h1><section class="panel"><form class="form" id="work-form"><label>작품 제목<input name="title" required maxlength="200" value="'+esc(w?.title)+'"></label><label>작품 소개<textarea name="description" rows="6">'+esc(w?.description)+'</textarea></label><div class="form-grid"><label>장르<input name="genre" value="'+esc(w?.genre)+'" placeholder="판타지, 로맨스 등"></label><label>연재 상태<select name="serial_status">'+options({ongoing:'연재 중',completed:'완결',paused:'휴재'},w?.serial_status||'ongoing')+'</select></label></div><label>표지 이미지 URL<input name="cover_url" type="url" value="'+esc(w?.cover_url)+'" placeholder="https://..."></label>'+(demo?'<p class="meta">실제 연결 후 표지 파일 업로드도 가능합니다.</p>':'<label>표지 파일 업로드<input id="cover-file" type="file" accept="image/png,image/jpeg,image/webp"></label><p class="meta">표지는 공개 파일입니다. PNG/JPG/WebP, 5MB 이하.</p>')+'<label>공개 상태<select name="visibility">'+options({draft:'비공개',published:'공개'},w?.visibility||'draft')+'</select></label><div class="actions"><button type="submit">작품 저장</button>'+(w?'<button type="button" class="danger" id="delete-work">작품 삭제</button>':'')+'</div><div class="error" role="alert"></div></form></section></div>';
+}
+function bindWork(workId){
+  const form=$('#work-form');if(!form)return;
+  form.oninput=()=>{dirty=true};
+  form.onsubmit=async e=>{e.preventDefault();let b=$('button[type=submit]',form);b.disabled=true;try{
+    const record={title:value('title',form).trim(),description:value('description',form),genre:value('genre',form).trim(),cover_url:value('cover_url',form).trim(),serial_status:value('serial_status',form),visibility:value('visibility',form)};
+    if(!record.title)throw Error('작품 제목을 입력하세요.');
+    if(record.cover_url&&!urlSafe(record.cover_url))throw Error('http 또는 https 이미지 주소를 입력하세요.');
+    const file=$('#cover-file')?.files?.[0];if(file)record.cover_url=await api.upload(file);
+    let saved=await api.save('works',record,workId==='new'?null:workId);toast('작품이 저장되었습니다.');go('#/admin/chapters/'+saved.id);
+  }catch(err){$('.error',form).textContent=formatError(err)}finally{b.disabled=false}};
+  if($('#delete-work'))$('#delete-work').onclick=async()=>{if(!confirm('작품과 모든 회차를 영구 삭제할까요? 복구되지 않습니다.'))return;try{await api.remove('works',workId);toast('삭제했습니다.');go('#/admin')}catch(e){$('.error',form).textContent=formatError(e)}};
+}
+async function chaptersAdmin(workId){
+  const w=await api.work(workId,true);if(!w)return empty('작품이 없습니다.');
+  const cs=await api.chapters(workId,true);
+  return breadcrumb('#/admin','작가 공간')+'<div class="admin-top"><div><div class="meta">'+esc(w.title)+'</div><h1>회차 관리</h1></div><a class="button" href="#/admin/chapter/'+esc(workId)+'/new">새 회차</a></div>'+(w.visibility==='draft'?'<p class="notice">이 작품은 비공개 상태입니다. 회차를 발행해도 작품을 공개하기 전까지 독자는 볼 수 없습니다.</p>':'')+(cs.length?'<div class="admin-list">'+cs.map(c=>'<div class="admin-row"><div><h3>'+c.number+'화. '+esc(c.title)+'</h3><span class="badge">'+esc(statuses[c.status])+'</span> <span class="meta">'+date(c.updated_at)+'</span></div><a class="button secondary small" href="#/admin/chapter/'+esc(workId)+'/'+esc(c.id)+'">원고 편집</a></div>').join('')+'</div>':empty('아직 작성된 회차가 없습니다.'));
+}
+async function chapterEditor(workId,chapterId){
+  const w=await api.work(workId,true);if(!w)return empty('작품이 없습니다.');
+  const c=chapterId==='new'?null:await api.chapter(workId,chapterId,true);if(chapterId!=='new'&&!c)return empty('회차를 찾을 수 없습니다.');
+  const cs=await api.chapters(workId,true);
+  const next=cs.length?Math.max(...cs.map(x=>x.number))+1:1;
+  return '<div class="editor">'+breadcrumb('#/admin/chapters/'+esc(workId),'회차 관리')+'<div class="admin-top"><div><div class="meta">'+esc(w.title)+'</div><h1>'+(c?'원고 편집':'새 회차 작성')+'</h1></div><span class="badge">'+esc(statuses[c?.status||'draft'])+'</span></div><section class="panel"><form class="form" id="chapter-form" data-status="'+esc(c?.status||'draft')+'" data-published="'+esc(c?.published_at||'')+'"><div class="form-grid"><label>회차 번호<input type="number" min="0" step="1" required name="number" value="'+(c?.number??next)+'"></label><label>회차 제목<input required maxlength="200" name="title" value="'+esc(c?.title)+'"></label></div><label>원고<textarea name="body" class="manuscript" placeholder="여기에 원고를 작성하세요.">'+esc(c?.body)+'</textarea></label><span class="meta" id="count">공백 포함 '+(c?.body||'').length+'자</span><div class="actions"><button type="submit" name="action" value="draft" class="secondary">'+(c?.status==='published'?'비공개로 전환':'임시저장')+'</button><button type="submit" name="action" value="published">'+(c?.status==='published'?'공개 원고 수정':'발행하기')+'</button><button type="button" class="secondary" id="preview">미리보기</button>'+(c?'<button type="button" class="danger" id="delete-chapter">회차 삭제</button>':'')+'</div><div class="error" role="alert"></div></form></section><section class="panel" id="chapter-preview" hidden><h2 id="preview-title"></h2><div class="reader-sheet" id="preview-body"></div></section></div>';
+}
+function bindChapter(workId,chapterId){
+  const form=$('#chapter-form');if(!form)return;
+  form.oninput=()=>{dirty=true;$('#count').textContent='공백 포함 '+value('body',form).length+'자'};
+  $('#preview').onclick=()=>{$('#chapter-preview').hidden=!$('#chapter-preview').hidden;$('#preview-title').textContent=value('number',form)+'화. '+value('title',form);$('#preview-body').textContent=value('body',form);if(!$('#chapter-preview').hidden)$('#chapter-preview').scrollIntoView({behavior:'smooth'})};
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const status=e.submitter?.value==='published'?'published':'draft';
+    if(status==='draft'&&form.dataset.status==='published'&&!confirm('이 회차를 비공개로 전환할까요? 독자에게 표시되지 않습니다.'))return;
+    if(status==='published'&&form.dataset.status!=='published'&&!confirm('원고를 발행할까요? 공개 작품이라면 독자에게 즉시 표시됩니다.'))return;
+    const buttons=form.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);
+    try{
+      const record={work_id:workId,number:Number(value('number',form)),title:value('title',form).trim(),body:value('body',form),status,published_at:status==='published'?(form.dataset.published||now()):null};
+      if(!record.title||!Number.isInteger(record.number)||record.number<0)throw Error('올바른 회차 번호와 제목을 입력하세요.');
+      if(status==='published'&&!record.body.trim())throw Error('발행하려면 원고를 입력하세요.');
+      await api.save('chapters',record,chapterId==='new'?null:chapterId);toast(status==='published'?'원고를 발행했습니다.':'임시저장했습니다.');go('#/admin/chapters/'+workId);
+    }catch(err){$('.error',form).textContent=formatError(err)}finally{buttons.forEach(b=>b.disabled=false)}
+  };
+  if($('#delete-chapter'))$('#delete-chapter').onclick=async()=>{if(!confirm('이 회차를 영구 삭제할까요?'))return;try{await api.remove('chapters',chapterId);toast('삭제했습니다.');go('#/admin/chapters/'+workId)}catch(e){$('.error',form).textContent=formatError(e)}};
+}
+let routeLast='';
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
+window.addEventListener('hashchange',()=>{
+  if(dirty&&!confirm('저장하지 않은 변경사항이 있습니다. 이동할까요?')){history.replaceState(null,'',routeLast||'#/');return;}
+  dirty=false;render();
+});
+async function render(){
+  const token=++routeCounter;const hash=location.hash||'#/';routeLast=hash;const seg=hash.slice(2).split('/').filter(Boolean);
+  const isAdmin=seg[0]==='admin';
+  try{
+    if(!demo&&isAdmin)await checkAuthor();
+    let html, bind=()=>{};
+    if(isAdmin&&!admin){html=loginPage();bind=bindLogin;}
+    else if(!seg.length)html=await home();
+    else if(seg[0]==='work'&&seg[1])html=await workPage(seg[1]);
+    else if(seg[0]==='read'&&seg[1]&&seg[2]){html=await readPage(seg[1],seg[2]);bind=bindReader}
+    else if(isAdmin&&!seg[1]){html=await adminPage();bind=()=>{if($('#logout'))$('#logout').onclick=async()=>{await db.auth.signOut();admin=false;user=null;go('#/admin')}}}
+    else if(isAdmin&&seg[1]==='work'&&seg[2]){html=await workEditor(seg[2]);bind=()=>bindWork(seg[2])}
+    else if(isAdmin&&seg[1]==='chapters'&&seg[2])html=await chaptersAdmin(seg[2]);
+    else if(isAdmin&&seg[1]==='chapter'&&seg[2]&&seg[3]){html=await chapterEditor(seg[2],seg[3]);bind=()=>bindChapter(seg[2],seg[3])}
+    else html=empty('페이지를 찾을 수 없습니다.');
+    if(token!==routeCounter)return;
+    show(html);coverErrors();bind();window.scrollTo(0,0);
+  }catch(error){if(token===routeCounter)bad(error)}
+}
+async function init(){
+  const name=cfg.siteName||'Novel Land';
+  $('#brand-name').textContent=name;$('#footer-name').textContent=name;$('#year').textContent=new Date().getFullYear();document.documentElement.dataset.theme=cfg.theme||'paper';
+  if(demo){admin=true;const banner=$('#mode-banner');banner.hidden=false;banner.textContent='템플릿 미리보기 · 브라우저에만 저장 · Supabase 미연결';}
+  else {
+    if(!cfg.supabaseUrl||!cfg.supabaseKey)throw Error('config.js에 Supabase URL과 공개 키를 모두 입력하세요.');
+    const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm');
+    db=createClient(cfg.supabaseUrl,cfg.supabaseKey);
+  }
+  await render();
+}
+init().catch(bad);

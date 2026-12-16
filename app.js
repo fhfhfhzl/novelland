@@ -243,10 +243,10 @@ function initBgm() {
 
 function safeMenuHref(raw){
   const h=String(raw||'').trim();
-  if(['#/','#/works','#/authors','#/about'].includes(h))return h;
+  if(['#/','#/works','#/authors','#/about','#/boards'].includes(h)||/^#\/board\/(photos|diary|guestbook|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(h))return h;
   try{const u=new URL(h);return u.protocol==='https:'?u.href:'';}catch{return '';}
 }
-const defaultMenus=[{label:'홈',href:'#/'},{label:'작품',href:'#/works'},{label:'작가',href:'#/authors'}];
+const defaultMenus=[{label:'HOME',href:'#/'},{label:'사진',href:'#/board/photos'},{label:'일기',href:'#/board/diary'},{label:'방명록',href:'#/board/guestbook'}];
 function menuList(){return Array.isArray(cfg.menuItems)?cfg.menuItems:defaultMenus;}
 function updateMenus(){
   const nav=$('.cy-side-tabs');if(!nav)return;
@@ -306,17 +306,173 @@ async function authorsPage(){
   const works=await api.works();
   return '<div class="section-head"><h2>작가 소개</h2></div><div class="admin-list">'+people.map(p=>'<div class="admin-row"><div class="author-list-info">'+(p.avatar_url&&urlSafe(p.avatar_url)?'<img src="'+esc(urlSafe(p.avatar_url))+'" alt="프로필">':'<span class="author-fallback">'+esc(p.display_name.slice(0,1))+'</span>')+'<div><h3>'+esc(p.display_name)+'</h3><p class="description">'+esc(p.bio)+'</p></div></div><div class="inline-controls">'+works.filter(w=>w.author_id===p.user_id).map(w=>'<a class="button secondary small" href="#/work/'+esc(w.id)+'">'+esc(w.title)+'</a>').join('')+'</div></div>').join('')+'</div>';
 }
+
+const boardLayouts={list:'목록형',gallery:'갤러리형',scroll:'스크롤형'};
+function boardHref(b){return '#/board/'+(b.key||b.id);}
+function boardCards(list){
+  return list.length?'<div class="board-grid">'+list.map(b=>'<a class="board-tile" href="'+esc(boardHref(b))+'"><strong>'+esc(b.title)+'</strong><span class="meta">'+esc(boardLayouts[b.layout])+'</span>'+(b.description?'<p>'+esc(b.description)+'</p>':'')+'</a>').join('')+'</div>':empty('등록된 게시판이 없습니다.');
+}
+async function listPublicBoards(){
+  if(demo)return [];
+  return checked(await db.from('boards').select('*').eq('visibility','public').order('created_at',{ascending:true}));
+}
+async function getBoard(key,publicOnly=true){
+  if(demo)return null;
+  let q=db.from('boards').select('*').eq(['photos','diary','guestbook'].includes(key)?'key':'id',key);
+  if(publicOnly)q=q.eq('visibility','public');
+  return checked(await q.maybeSingle());
+}
+async function boardDirectory(){
+  const boards=await listPublicBoards();
+  return '<div class="section-head"><h2>전체 게시판</h2><a class="button secondary small" href="#/admin/boards">게시판 만들기</a></div>'+boardCards(boards);
+}
+async function addPostNames(posts){
+  if(!posts.length)return posts;
+  const people=checked(await db.from('author_profiles').select('user_id,display_name').in('user_id',[...new Set(posts.map(p=>p.author_id))]));
+  const names=new Map(people.map(p=>[p.user_id,p.display_name]));
+  return posts.map(p=>({...p,author_name:names.get(p.author_id)||'작가'}));
+}
+async function imageLinks(paths){
+  if(!paths?.length)return [];
+  const result=await db.storage.from('board-images').createSignedUrls(paths,300);
+  if(result.error){console.warn('이미지 주소를 불러오지 못했습니다',result.error);return paths.map(()=>null)}
+  const map=new Map((result.data||[]).map(x=>[x.path,x.signedUrl||null]));
+  return paths.map(p=>map.get(p)||null);
+}
+function imageMarkup(url,alt='게시물 이미지'){
+  return url&&urlSafe(url)?'<img src="'+esc(url)+'" alt="'+esc(alt)+'" loading="lazy">':'<div class="post-image-placeholder">이미지를 불러올 수 없습니다.</div>';
+}
+function renderPostBody(post,urls){
+  // Optional [사진:1] marker inserts an attached image between paragraphs.
+  const used=new Set();let text=esc(post.body||'');
+  text=text.replace(/\[사진:(\d+)\]/g,(m,num)=>{const i=Number(num)-1;if(i<0||i>=urls.length)return m;used.add(i);return '<figure class="post-image">'+imageMarkup(urls[i],(i+1)+'번째 이미지')+'</figure>'});
+  return '<div class="post-body">'+text+'</div>'+urls.map((url,i)=>used.has(i)?'':'<figure class="post-image">'+imageMarkup(url,(i+1)+'번째 이미지')+'</figure>').join('');
+}
+async function communityFeed(works){
+  if(demo)return recentPostsFeed(works);
+  const posts=checked(await db.from('board_posts').select('id,title,created_at,board_id').eq('visibility','public').in('board_id',(await listPublicBoards()).map(b=>b.id)).order('created_at',{ascending:false}).limit(6));
+  const old=await recentPostsFeed(works);
+  if(!posts.length)return works.length?old:'<p class="meta">아직 올라온 게시물이 없습니다.</p>';
+  return '<ul class="cy-feed-list">'+posts.map(p=>'<li class="cy-feed-item"><a href="#/post/'+esc(p.id)+'">'+esc(p.title)+'</a><span class="meta">'+date(p.created_at)+'</span></li>').join('')+'</ul>'+(works.length?old:'');
+}
+async function boardPage(key){
+  const board=await getBoard(key);if(!board)return empty('공개된 게시판을 찾을 수 없습니다.');
+  let posts=checked(await db.from('board_posts').select('id,board_id,author_id,title,body,image_paths,created_at,updated_at,visibility').eq('board_id',board.id).eq('visibility','public').order('created_at',{ascending:false}).limit(100));
+  posts=await addPostNames(posts);
+  const header=breadcrumb('#/boards','전체 게시판')+'<div class="section-head"><div><h2>'+esc(board.title)+'</h2><p class="description">'+esc(board.description)+'</p></div><a class="button small" href="#/admin/post/'+esc(board.id)+'/new">글 쓰기</a></div>';
+  if(!posts.length)return header+empty('아직 게시물이 없습니다.');
+  if(board.layout==='gallery'){
+    const first=posts.map(p=>p.image_paths?.[0]).filter(Boolean);
+    const links=await imageLinks(first);const map=new Map(first.map((p,i)=>[p,links[i]]));
+    return header+'<div class="post-gallery">'+posts.map(p=>'<a class="post-gallery-card" href="#/post/'+esc(p.id)+'"><div class="post-gallery-image">'+(p.image_paths?.length?imageMarkup(map.get(p.image_paths[0])):'<span>글</span>')+'</div><div><strong>'+esc(p.title)+'</strong><p class="meta">'+esc(p.author_name)+' · '+date(p.created_at)+'</p></div></a>').join('')+'</div>';
+  }
+  if(board.layout==='scroll'){
+    const items=await Promise.all(posts.slice(0,20).map(async p=>'<article class="board-post-preview"><a href="#/post/'+esc(p.id)+'"><h3>'+esc(p.title)+'</h3></a><p class="meta">'+esc(p.author_name)+' · '+date(p.created_at)+'</p>'+renderPostBody(p,await imageLinks(p.image_paths))+'</article>'));
+    return header+'<div class="post-scroll">'+items.join('')+'</div>'+(posts.length>20?'<p class="meta">최근 20개 게시물의 본문을 표시합니다.</p>':'');
+  }
+  return header+'<div class="chapter-list">'+posts.map(p=>'<a class="chapter" href="#/post/'+esc(p.id)+'"><div><strong>'+esc(p.title)+'</strong><span class="meta">'+esc(p.author_name)+' · '+date(p.created_at)+(p.image_paths?.length?' · 사진 '+p.image_paths.length+'장':'')+'</span></div></a>').join('')+'</div>';
+}
+async function postPage(postId){
+  if(demo)return empty('실제 연결 후 게시물을 볼 수 있습니다.');
+  let p=checked(await db.from('board_posts').select('*').eq('id',postId).eq('visibility','public').maybeSingle());
+  if(!p)return empty('공개된 게시물을 찾을 수 없습니다.');
+  const b=await getBoard(p.board_id);if(!b)return empty('공개된 게시판을 찾을 수 없습니다.');
+  p=(await addPostNames([p]))[0];
+  const urls=await imageLinks(p.image_paths);
+  return '<article class="reader">'+breadcrumb(boardHref(b),b.title)+'<header class="reader-head"><h1>'+esc(p.title)+'</h1><div class="meta">'+esc(p.author_name)+' · '+date(p.created_at)+'</div></header><div class="post-detail">'+renderPostBody(p,urls)+'</div><div class="actions"><a class="button secondary" href="'+esc(boardHref(b))+'">목록</a></div></article>';
+}
+async function myBoards(){
+  return checked(await db.from('boards').select('*').or('owner_id.is.null,owner_id.eq.'+user.id).order('created_at'));
+}
+async function boardManager(){
+  if(demo)return empty('실제 로그인 후 게시판을 만들 수 있습니다.');
+  const boards=await myBoards();
+  return '<div class="admin-top"><h1>게시판 관리</h1><a class="button" href="#/admin/board/new">게시판 추가</a></div>'+breadcrumb('#/admin','작가 공간')+'<p class="notice">사진, 일기, 방명록은 공용 게시판입니다. 개인 게시판을 만들면 그 안에 글과 사진을 자유롭게 올릴 수 있습니다.</p><div class="admin-list">'+boards.map(b=>'<div class="admin-row"><div><h3>'+esc(b.title)+'</h3><span class="meta">'+esc(boardLayouts[b.layout])+' · '+(b.owner_id?'개인':'공용')+' · '+(b.visibility==='public'?'공개':'비공개')+'</span></div><div class="inline-controls">'+(b.owner_id===user.id||siteAdmin?'<a class="button secondary small" href="#/admin/board/'+esc(b.id)+'">게시판 설정</a>':'')+'<a class="button secondary small" href="#/admin/posts/'+esc(b.id)+'">내 글 관리</a><a class="button small" href="#/admin/post/'+esc(b.id)+'/new">글 쓰기</a></div></div>').join('')+'</div>';
+}
+async function boardEditor(boardId){
+  if(demo)return empty('실제 로그인 후 이용할 수 있습니다.');
+  const b=boardId==='new'?null:await getBoard(boardId,false);
+  if(boardId!=='new'&&(!b||b.owner_id!==user.id&&!siteAdmin))return empty('게시판을 수정할 권한이 없습니다.');
+  return '<div class="editor">'+breadcrumb('#/admin/boards','게시판 관리')+'<h1>'+(b?'게시판 설정':'게시판 추가')+'</h1><section class="panel"><form id="board-form" class="form"><label>게시판 이름<input name="title" required maxlength="80" value="'+esc(b?.title)+'"></label><label>설명<textarea name="description" rows="3" maxlength="1000">'+esc(b?.description)+'</textarea></label><label>표시 방식<select name="layout">'+options(boardLayouts,b?.layout||'list')+'</select></label><p class="meta">목록형은 글 목록, 갤러리형은 이미지 중심, 스크롤형은 본문과 이미지를 한 화면에서 이어서 표시합니다.</p>'+(b&&!b.owner_id?'<p class="notice">기본 공용 게시판은 항상 공개 상태입니다.</p>':'<label>게시판 공개 범위<select name="visibility">'+options({public:'전체 공개',private:'나만 보기'},b?.visibility||'public')+'</select></label>')+'<div class="actions"><button type="submit">저장</button>'+(b?.owner_id?'<button type="button" class="danger" id="board-delete">게시판 삭제</button>':'')+'</div><div class="error" role="alert"></div></form></section></div>';
+}
+function bindBoardEditor(boardId){
+  const f=$('#board-form');if(!f)return;
+  f.oninput=()=>{dirty=true};
+  f.onsubmit=async e=>{e.preventDefault();const b=$('button[type=submit]',f);b.disabled=true;try{
+    const record={title:value('title',f).trim(),description:value('description',f),layout:value('layout',f),visibility:value('visibility',f)||'public'};
+    const q=boardId==='new'?db.from('boards').insert({...record,owner_id:user.id}):db.from('boards').update(record).eq('id',boardId);
+    const result=checked(await q.select('id').single());toast('게시판을 저장했습니다.');go('#/admin/posts/'+result.id);
+  }catch(e){$('.error',f).textContent=formatError(e);b.disabled=false}};
+  const del=$('#board-delete');if(del)del.onclick=async()=>{if(!confirm('빈 게시판을 삭제할까요? 게시물이 있으면 먼저 게시물을 삭제해야 합니다.'))return;
+    try{checked(await db.from('boards').delete().eq('id',boardId).select('id').single());toast('삭제했습니다.');go('#/admin/boards')}catch(e){$('.error',f).textContent='게시판에 글이 남아 있는지 확인하세요. '+formatError(e)}
+  };
+}
+async function postManager(boardId){
+  if(demo)return empty('실제 로그인 후 이용할 수 있습니다.');
+  const b=await getBoard(boardId,false);if(!b||b.owner_id!==null&&b.owner_id!==user.id)return empty('접근할 수 없는 게시판입니다.');
+  const posts=checked(await db.from('board_posts').select('id,title,visibility,updated_at,image_paths').eq('board_id',boardId).eq('author_id',user.id).order('created_at',{ascending:false}));
+  return breadcrumb('#/admin/boards','게시판 관리')+'<div class="admin-top"><h1>'+esc(b.title)+'</h1><a class="button" href="#/admin/post/'+esc(boardId)+'/new">새 글</a></div>'+(posts.length?'<div class="admin-list">'+posts.map(p=>'<div class="admin-row"><div><h3>'+esc(p.title)+'</h3><span class="meta">'+(p.visibility==='public'?'공개':'비공개/임시저장')+' · '+date(p.updated_at)+'</span></div><a class="button secondary small" href="#/admin/post/'+esc(boardId)+'/'+esc(p.id)+'">편집</a></div>').join('')+'</div>':empty('내가 작성한 글이 없습니다.'));
+}
+let editorPost=null;
+async function postEditor(boardId,postId){
+  if(demo)return empty('실제 로그인 후 이용할 수 있습니다.');
+  const b=await getBoard(boardId,false);if(!b||b.owner_id!==null&&b.owner_id!==user.id)return empty('이 게시판에 작성할 권한이 없습니다.');
+  const p=postId==='new'?null:checked(await db.from('board_posts').select('*').eq('id',postId).eq('board_id',boardId).eq('author_id',user.id).maybeSingle());
+  if(postId!=='new'&&!p)return empty('게시물을 수정할 권한이 없습니다.');
+  editorPost={post:p,urls:p?await imageLinks(p.image_paths):[]};
+  return '<div class="editor">'+breadcrumb('#/admin/posts/'+esc(boardId),b.title)+'<h1>'+(p?'게시물 편집':'새 게시물')+'</h1><section class="panel"><form id="post-form" class="form"><label>제목<input name="title" required maxlength="200" value="'+esc(p?.title)+'"></label><label>본문<textarea name="body" class="manuscript" maxlength="200000" placeholder="내용을 작성하세요.">'+esc(p?.body)+'</textarea></label><div class="section-head"><h2>이미지</h2><label class="button secondary small image-add-label">사진 추가<input type="file" id="post-files" multiple accept="image/jpeg,image/png,image/webp,image/gif"></label></div><p class="meta">최대 30장, 이미지당 10MB. 순서를 변경할 수 있고, 본문에 [사진:1]처럼 입력하면 그 위치에 사진이 삽입됩니다.</p><div id="post-image-editor" class="post-image-editor"></div><label>공개 범위<select name="visibility">'+options({private:'나만 보기 / 임시저장',public:'전체 공개'},p?.visibility||'private')+'</select></label>'+(b.visibility==='private'?'<p class="notice">게시판이 비공개이므로 글을 공개로 설정해도 다른 사람에게 보이지 않습니다.</p>':'')+'<div class="actions"><button type="submit">저장</button><button type="button" id="post-draft" class="secondary">임시저장</button>'+(p?'<button type="button" id="post-delete" class="danger">삭제</button>':'')+'</div><div class="error" role="alert"></div></form></section></div>';
+}
+function bindPostEditor(boardId,postId){
+  const f=$('#post-form');if(!f||!editorPost)return;
+  let activeId=editorPost.post?.id||null, original=editorPost.post?.image_paths||[], items=original.map((path,i)=>({path,url:editorPost.urls[i],file:null}));
+  const removed=new Set();let busy=false;
+  const setDirty=()=>{dirty=true};
+  f.oninput=setDirty;
+  function draw(){
+    $('#post-image-editor').innerHTML=items.map((item,i)=>'<div class="post-image-tile"><div class="post-image-thumb">'+(item.file?'<img src="'+esc(item.url)+'" alt="선택한 이미지">':imageMarkup(item.url))+'</div><strong>사진 '+(i+1)+'</strong><div class="inline-controls"><button type="button" class="secondary small" data-image-move="'+i+'" data-move="-1" aria-label="앞으로">↑</button><button type="button" class="secondary small" data-image-move="'+i+'" data-move="1" aria-label="뒤로">↓</button><button type="button" class="secondary small" data-image-insert="'+i+'">본문 삽입</button><button type="button" class="danger small" data-image-remove="'+i+'">삭제</button></div></div>').join('');
+    f.querySelectorAll('[data-image-move]').forEach(b=>b.onclick=()=>{const i=+b.dataset.imageMove,j=i+Number(b.dataset.move);if(j<0||j>=items.length)return;[items[i],items[j]]=[items[j],items[i]];setDirty();draw()});
+    f.querySelectorAll('[data-image-remove]').forEach(b=>b.onclick=()=>{const i=+b.dataset.imageRemove,item=items[i];if(item.path)removed.add(item.path);if(item.file)URL.revokeObjectURL(item.url);items.splice(i,1);setDirty();draw()});
+    f.querySelectorAll('[data-image-insert]').forEach(b=>b.onclick=()=>{const t=$('[name=body]',f);t.setRangeText('\n[사진:'+(+b.dataset.imageInsert+1)+']\n',t.selectionStart,t.selectionEnd,'end');t.focus();setDirty()});
+  }
+  $('#post-files').onchange=e=>{for(const file of e.target.files||[]){if(items.length>=30){toast('이미지는 최대 30장까지 올릴 수 있습니다.');break}if(!['image/jpeg','image/png','image/webp','image/gif'].includes(file.type)||file.size>10*1024*1024){toast('지원 이미지 형식과 10MB 제한을 확인하세요.');continue}items.push({file,url:URL.createObjectURL(file),path:null})}e.target.value='';setDirty();draw()};
+  draw();
+  async function save(visibility){
+    if(busy)return;
+    if(!f.reportValidity())return;
+    busy=true;const buttons=f.querySelectorAll('button,input[type=file]');buttons.forEach(b=>b.disabled=true);$('.error',f).textContent='';
+    try{
+      const title=value('title',f).trim(),body=value('body',f);
+      if(!title)throw Error('제목을 입력하세요.');
+      if(visibility==='public'&&!body.trim()&&!items.length)throw Error('글 또는 이미지를 한 개 이상 입력하세요.');
+      if(!activeId){const draft=checked(await db.from('board_posts').insert({board_id:boardId,author_id:user.id,title,body,visibility:'private'}).select('id').single());activeId=draft.id}
+      const exts={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif'};
+      for(const item of items){if(item.path)continue;const path=user.id+'/'+activeId+'/'+id()+'.'+exts[item.file.type];checked(await db.storage.from('board-images').upload(path,item.file,{contentType:item.file.type,upsert:false}));item.path=path;URL.revokeObjectURL(item.url);item.file=null;item.url=null;}
+      const paths=items.map(i=>i.path);
+      checked(await db.from('board_posts').update({title,body,image_paths:paths,visibility,updated_at:now()}).eq('id',activeId).select('id').single());
+      const gone=[...removed].filter(p=>!paths.includes(p));
+      if(gone.length){const r=await db.storage.from('board-images').remove(gone);if(r.error)console.warn('사용하지 않는 이미지 정리 실패',r.error);}
+      toast(visibility==='public'?'게시물을 발행했습니다.':'비공개 저장했습니다.');go('#/admin/posts/'+boardId);
+    }catch(e){$('.error',f).textContent=formatError(e)+(activeId?' (먼저 생성된 비공개 글은 내 글 관리에서 확인할 수 있습니다.)':'');busy=false;buttons.forEach(b=>b.disabled=false)}
+  }
+  f.onsubmit=e=>{e.preventDefault();save(value('visibility',f))};
+  $('#post-draft').onclick=()=>save('private');
+  const del=$('#post-delete');if(del)del.onclick=async()=>{if(!confirm('이 게시물을 영구 삭제할까요?'))return;try{
+    checked(await db.from('board_posts').delete().eq('id',activeId).select('id').single());
+    if(original.length){const r=await db.storage.from('board-images').remove(original);if(r.error)console.warn('이미지 정리 실패',r.error)}
+    toast('삭제했습니다.');go('#/admin/posts/'+boardId);
+  }catch(e){$('.error',f).textContent=formatError(e)}};
+}
+
 async function home(){
   const works=await api.works();
-  const feedHtml = await recentPostsFeed(works);
+  const feedHtml = await communityFeed(works);
+  const boards=demo?[]:await listPublicBoards();
   return (
     '<div class="cy-home-top">' +
       '<section class="cy-box"><h2 class="cy-box-title">최근 올라온 글</h2>'+feedHtml+'</section>' +
-      '<section class="cy-box"><h2 class="cy-box-title">아카이브 현황</h2><div class="cy-stat-grid"><div class="cy-stat-cell"><span>공개 작품</span><strong>'+works.length+'</strong></div><div class="cy-stat-cell"><span>작가</span><strong>'+(new Set(works.map(w=>w.author_id||'demo')).size)+'</strong></div></div></section>' +
+      '<section class="cy-box"><h2 class="cy-box-title">아카이브 현황</h2><div class="cy-stat-grid"><div class="cy-stat-cell"><span>공개 게시판</span><strong>'+boards.length+'</strong></div><div class="cy-stat-cell"><span>개인 게시판</span><strong>'+boards.filter(b=>!!b.owner_id).length+'</strong></div></div></section>' +
     '</div>' +
-    miniroomSection(works) +
-    '<div class="section-head"><h2>작품 아카이브</h2><span class="meta">'+works.length+'개 작품</span></div>' +
-    (works.length ? '<div class="library">'+works.map(w=>'<a class="book" href="#/work/'+esc(w.id)+'">'+cover(w)+'<div class="book-info"><span class="badge">'+esc(statuses[w.serial_status])+'</span><h3>'+esc(w.title)+'</h3><div class="meta">'+esc(authorDisplay(w))+' · '+esc(w.genre||'장르 미지정')+' · '+date(w.updated_at)+'</div><p class="description">'+esc(w.description)+'</p></div></a>').join('')+'</div>' : empty('아직 공개된 작품이 없습니다.'))
+    miniroomSection(works) + '<div class="section-head"><h2>게시판</h2><a class="button secondary small" href="#/boards">전체 게시판</a></div>'+boardCards(boards)+(works.length?'<div class="actions"><a class="button secondary" href="#/works">기존 소설 연재 목록 ('+works.length+')</a></div>':'')
   );
 }
 
@@ -423,7 +579,7 @@ function bindProfile(){
 }
 async function adminPage(){
   const works=await api.works(true);
-  return '<div class="admin-top"><h1>작가 공간</h1>'+(demo?'<span class="badge">로컬 미리보기</span>':'<button id="logout" class="secondary small">로그아웃</button>')+'</div>'+(demo?'<p class="notice">현재 작업은 이 브라우저에만 저장됩니다. 실제 연재는 config.js의 demoMode를 false로 설정하세요.</p>':'<div class="actions"><a class="button secondary" href="#/admin/profile">내 프로필</a>'+(siteAdmin?'<a class="button secondary" href="#/admin/members">회원 관리</a><a class="button" href="#/admin/settings">사이트 꾸미기</a>':'')+'</div>')+'<div class="section-head"><h2>'+(siteAdmin&&!demo?'전체 작품 관리':'내 작품')+'</h2><a class="button" href="#/admin/work/new">새 작품</a></div>'+(works.length?'<div class="admin-list">'+works.map(w=>'<div class="admin-row"><div><h3>'+esc(w.title)+'</h3><span class="badge">'+esc(statuses[w.visibility])+'</span> <span class="meta">'+esc(statuses[w.serial_status])+' · '+date(w.updated_at)+'</span></div><div class="inline-controls"><a class="button secondary small" href="#/admin/work/'+esc(w.id)+'">작품 설정</a><a class="button small" href="#/admin/chapters/'+esc(w.id)+'">회차 관리</a></div></div>').join('')+'</div>':empty('새 작품을 등록해 연재를 시작하세요.'));
+  return '<div class="admin-top"><h1>작가 공간</h1>'+(demo?'<span class="badge">로컬 미리보기</span>':'<button id="logout" class="secondary small">로그아웃</button>')+'</div>'+(demo?'<p class="notice">현재 작업은 이 브라우저에만 저장됩니다. 실제 연재는 config.js의 demoMode를 false로 설정하세요.</p>':'<div class="actions"><a class="button" href="#/admin/boards">게시판 관리</a><a class="button secondary" href="#/admin/profile">내 프로필</a>'+(siteAdmin?'<a class="button secondary" href="#/admin/members">회원 관리</a><a class="button" href="#/admin/settings">사이트 꾸미기</a>':'')+'</div>')+'<div class="section-head"><h2>'+(siteAdmin&&!demo?'전체 작품 관리':'내 작품')+'</h2><a class="button" href="#/admin/work/new">새 작품</a></div>'+(works.length?'<div class="admin-list">'+works.map(w=>'<div class="admin-row"><div><h3>'+esc(w.title)+'</h3><span class="badge">'+esc(statuses[w.visibility])+'</span> <span class="meta">'+esc(statuses[w.serial_status])+' · '+date(w.updated_at)+'</span></div><div class="inline-controls"><a class="button secondary small" href="#/admin/work/'+esc(w.id)+'">작품 설정</a><a class="button small" href="#/admin/chapters/'+esc(w.id)+'">회차 관리</a></div></div>').join('')+'</div>':empty('새 작품을 등록해 연재를 시작하세요.'));
 }
 function options(items,current){return Object.entries(items).map(([v,l])=>'<option value="'+v+'" '+(v===current?'selected':'')+'>'+esc(l)+'</option>').join('')}
 async function workEditor(workId){
@@ -491,13 +647,20 @@ async function render(){
     else if(isAdmin&&!admin){html=memberPage();bind=bindMember;}
     else if(!seg.length)html=await home();
     else if(seg[0]==='works')html=await worksPage();
+    else if(seg[0]==='boards')html=await boardDirectory();
+    else if(seg[0]==='board'&&seg[1])html=await boardPage(seg[1]);
+    else if(seg[0]==='post'&&seg[1])html=await postPage(seg[1]);
     else if(seg[0]==='authors'||seg[0]==='about')html=await authorsPage();
     else if(seg[0]==='work'&&seg[1])html=await workPage(seg[1]);
     else if(seg[0]==='read'&&seg[1]&&seg[2]){html=await readPage(seg[1],seg[2]);bind=bindReader}
     else if(isAdmin&&!seg[1]){html=await adminPage();bind=bindLogout;}
     else if(isAdmin&&seg[1]==='members'){html=await membersPage();bind=bindMembers;}
     else if(isAdmin&&seg[1]==='profile'){html=await profilePage();bind=bindProfile;}
-    else if(isAdmin&&seg[1]==='settings'){html=siteAdmin&&!demo?settingsPage():empty('관리자 전용 메뉴입니다.');bind=bindSiteSettings;}
+    else if(isAdmin&&seg[1]==='settings'){html=siteAdmin&&!demo?await settingsPage():empty('관리자 전용 메뉴입니다.');bind=bindSiteSettings;}
+    else if(isAdmin&&seg[1]==='boards'){html=await boardManager();}
+    else if(isAdmin&&seg[1]==='board'&&seg[2]){html=await boardEditor(seg[2]);bind=()=>bindBoardEditor(seg[2]);}
+    else if(isAdmin&&seg[1]==='posts'&&seg[2])html=await postManager(seg[2]);
+    else if(isAdmin&&seg[1]==='post'&&seg[2]&&seg[3]){html=await postEditor(seg[2],seg[3]);bind=()=>bindPostEditor(seg[2],seg[3]);}
     else if(isAdmin&&seg[1]==='work'&&seg[2]){html=await workEditor(seg[2]);bind=()=>bindWork(seg[2])}
     else if(isAdmin&&seg[1]==='chapters'&&seg[2])html=await chaptersAdmin(seg[2]);
     else if(isAdmin&&seg[1]==='chapter'&&seg[2]&&seg[3]){html=await chapterEditor(seg[2],seg[3]);bind=()=>bindChapter(seg[2],seg[3])}
@@ -519,7 +682,9 @@ async function loadOwnerProfile(){
   }catch(e){console.warn('Profile loading failed',e)}
 }
 
-function settingsPage(){
+let dynamicMenuOptions={};
+async function settingsPage(){
+  dynamicMenuOptions=Object.fromEntries((await listPublicBoards()).map(b=>[boardHref(b),b.title]));
   const color=roomColor(cfg.roomColor);
   return '<div class="editor site-customizer">'+breadcrumb('#/admin','작가 공간')+'<div class="admin-top"><h1>사이트 꾸미기</h1></div><form id="site-settings-form" class="form"><section class="panel"><h2>소개 및 테마</h2><label>사이트 이름<input name="siteName" required maxlength="80" value="'+esc(cfg.siteName)+'"></label><label>소개 문구<input name="tagline" maxlength="160" value="'+esc(cfg.tagline)+'"></label><label>테마<select name="theme">'+options({paper:'밝은 테마',forest:'숲 테마',night:'어두운 테마'},cfg.theme||'paper')+'</select></label><label>글꼴<select name="fontStyle">'+options({default:'기본',serif:'명조 계열',sans:'고딕 계열'},cfg.fontStyle||'default')+'</select></label><label class="settings-check"><input name="customColors" type="checkbox" '+(cfg.customColors?'checked':'')+'> 직접 색상 선택</label><div class="form-grid"><label>강조 색상<input name="accentColor" type="color" value="'+roomColor(cfg.accentColor||'#30343c')+'"></label><label>페이지 배경<input name="pageColor" type="color" value="'+roomColor(cfg.pageColor||'#f8f8f9')+'"></label></div><p class="meta">프로필 사진과 필명은 <a class="text-link" href="#/admin/profile">내 프로필</a>에서 변경합니다.</p></section><section class="panel"><div class="section-head"><h2>메뉴 편집</h2><button type="button" class="secondary small" id="add-menu">메뉴 추가</button></div><p class="meta">작가 공간은 항상 표시됩니다. 메뉴 순서와 이름을 자유롭게 바꿔 보세요.</p><div id="menu-editor-list"></div></section><section class="panel"><h2>미니룸</h2><label>미니룸 소개<input name="miniroomCaption" maxlength="160" value="'+esc(cfg.miniroomCaption)+'"></label><div class="form-grid"><label>벽 색상<input name="roomColor" type="color" value="'+color+'"></label><label>배경 이미지 URL<input name="miniroomImage" value="'+esc(cfg.miniroomImage)+'" placeholder="https://..."></label></div><label>배경 이미지 업로드<input id="room-file" type="file" accept="image/png,image/jpeg,image/webp"></label><div id="room-editor-preview"></div><div class="inline-controls"><select id="room-prop" aria-label="소품 종류">'+Object.entries(roomProps).map(([k,v])=>'<option value="'+k+'">'+v.icon+' '+v.label+'</option>').join('')+'</select><button type="button" class="secondary small" id="add-prop">소품 추가</button><button type="button" class="secondary small" id="remove-prop" disabled>선택 소품 삭제</button></div><div class="inline-controls" id="room-nudge"><button type="button" class="secondary small" data-dx="-5" data-dy="0">왼쪽</button><button type="button" class="secondary small" data-dx="5" data-dy="0">오른쪽</button><button type="button" class="secondary small" data-dx="0" data-dy="-5">위</button><button type="button" class="secondary small" data-dx="0" data-dy="5">아래</button></div><p class="meta">소품을 선택하여 움직이거나 드래그해 위치를 바꿀 수 있습니다.</p></section><section class="panel"><div class="section-head"><h2>배경 음악</h2><button type="button" class="secondary small" id="add-track">곡 추가</button></div><p class="meta">재생 가능한 직접 오디오 주소 또는 사용 권한이 있는 음악 파일을 올릴 수 있습니다. 파일당 20MB 이하. 방문자가 직접 재생 버튼을 누릅니다.</p><div id="track-editor-list"></div></section><div class="settings-save"><button type="submit" id="save-site">사이트 설정 저장</button><span id="settings-status" role="status"></span></div><div class="error" id="settings-error" role="alert"></div></form></div>';
 }
@@ -543,7 +708,7 @@ function bindSiteSettings(){
   form.oninput=mark;
   function move(list,i,d){const j=i+d;if(j<0||j>=list.length)return;[list[i],list[j]]=[list[j],list[i]];mark();}
   function showMenus(){
-    $('#menu-editor-list').innerHTML=menus.map((m,i)=>'<div class="settings-item"><div class="form-grid"><label>메뉴 이름<input data-menu-label="'+i+'" maxlength="24" value="'+esc(m.label)+'"></label><label>이동할 페이지<select data-menu-kind="'+i+'">'+options({'#/':'홈','#/works':'작품 목록','#/authors':'작가 소개','#/about':'소개','custom':'외부 링크'},m.href.startsWith('#')?m.href:'custom')+'</select></label></div><label '+(m.href.startsWith('#')?'hidden':'')+'>외부 링크<input data-menu-url="'+i+'" type="url" placeholder="https://..." value="'+esc(m.href.startsWith('#')?'':m.href)+'"></label><div class="inline-controls"><button type="button" class="secondary small" data-menu-move="'+i+'" data-dir="-1">위로</button><button type="button" class="secondary small" data-menu-move="'+i+'" data-dir="1">아래로</button><button type="button" class="danger small" data-menu-delete="'+i+'">삭제</button></div></div>').join('');
+    $('#menu-editor-list').innerHTML=menus.map((m,i)=>'<div class="settings-item"><div class="form-grid"><label>메뉴 이름<input data-menu-label="'+i+'" maxlength="24" value="'+esc(m.label)+'"></label><label>이동할 페이지<select data-menu-kind="'+i+'">'+options({'#/':'HOME','#/boards':'전체 게시판','#/works':'기존 연재 목록','#/authors':'작가 소개',...dynamicMenuOptions,...(m.href.startsWith('#/board/')&&!dynamicMenuOptions[m.href]?{[m.href]:m.label+' (삭제 또는 비공개)'}:{}),'custom':'외부 링크'},m.href.startsWith('#')?m.href:'custom')+'</select></label></div><label '+(m.href.startsWith('#')?'hidden':'')+'>외부 링크<input data-menu-url="'+i+'" type="url" placeholder="https://..." value="'+esc(m.href.startsWith('#')?'':m.href)+'"></label><div class="inline-controls"><button type="button" class="secondary small" data-menu-move="'+i+'" data-dir="-1">위로</button><button type="button" class="secondary small" data-menu-move="'+i+'" data-dir="1">아래로</button><button type="button" class="danger small" data-menu-delete="'+i+'">삭제</button></div></div>').join('');
     form.querySelectorAll('[data-menu-label]').forEach(el=>el.oninput=()=>{menus[+el.dataset.menuLabel].label=el.value;mark()});
     form.querySelectorAll('[data-menu-kind]').forEach(el=>el.onchange=()=>{const m=menus[+el.dataset.menuKind];m.href=el.value==='custom'?'':el.value;mark();showMenus()});
     form.querySelectorAll('[data-menu-url]').forEach(el=>el.oninput=()=>{menus[+el.dataset.menuUrl].href=el.value;mark()});
@@ -578,7 +743,7 @@ function bindSiteSettings(){
     });
     $('#remove-prop').disabled=selected<0;
   }
-  $('#add-menu').onclick=()=>{if(menus.length>=10)return toast('메뉴는 최대 10개입니다.');menus.push({label:'새 메뉴',href:'#/works'});mark();showMenus()};
+  $('#add-menu').onclick=()=>{if(menus.length>=10)return toast('메뉴는 최대 10개입니다.');menus.push({label:'새 메뉴',href:'#/boards'});mark();showMenus()};
   $('#add-track').onclick=()=>{if(tracks.length>=12)return toast('음악은 최대 12곡입니다.');tracks.push({title:'',artist:'',url:'',file:null});mark();showTracks()};
   $('#add-prop').onclick=()=>{if(objects.length>=30)return toast('소품은 최대 30개입니다.');objects.push({type:$('#room-prop').value,x:50,y:58});selected=objects.length-1;mark();showRoom()};
   $('#remove-prop').onclick=()=>{if(selected<0)return;objects.splice(selected,1);selected=-1;mark();showRoom()};

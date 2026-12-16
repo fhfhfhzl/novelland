@@ -367,10 +367,30 @@ async function boardPage(key){
     return header+'<div class="post-gallery">'+posts.map(p=>'<a class="post-gallery-card" href="#/post/'+esc(p.id)+'"><div class="post-gallery-image">'+(p.image_paths?.length?imageMarkup(map.get(p.image_paths[0])):'<span>글</span>')+'</div><div><strong>'+esc(p.title)+'</strong><p class="meta">'+esc(p.author_name)+' · '+date(p.created_at)+'</p></div></a>').join('')+'</div>';
   }
   if(board.layout==='scroll'){
-    const items=await Promise.all(posts.slice(0,20).map(async p=>'<article class="board-post-preview"><a href="#/post/'+esc(p.id)+'"><h3>'+esc(p.title)+'</h3></a><p class="meta">'+esc(p.author_name)+' · '+date(p.created_at)+'</p>'+renderPostBody(p,await imageLinks(p.image_paths))+'</article>'));
+    const items=await Promise.all(posts.slice(0,20).map(async p=>'<article class="board-post-preview"><a href="#/post/'+esc(p.id)+'"><h3>'+esc(p.title)+'</h3></a><p class="meta">'+esc(p.author_name)+' · '+date(p.created_at)+'</p>'+(canEditPost(p)?postActions(p,board.id,''):'')+renderPostBody(p,await imageLinks(p.image_paths))+'</article>'));
     return header+'<div class="post-scroll">'+items.join('')+'</div>'+(posts.length>20?'<p class="meta">최근 20개 게시물의 본문을 표시합니다.</p>':'');
   }
   return header+'<div class="chapter-list">'+posts.map(p=>'<a class="chapter" href="#/post/'+esc(p.id)+'"><div><strong>'+esc(p.title)+'</strong><span class="meta">'+esc(p.author_name)+' · '+date(p.created_at)+(p.image_paths?.length?' · 사진 '+p.image_paths.length+'장':'')+'</span></div></a>').join('')+'</div>';
+}
+function canEditPost(p){return !!(admin&&user&&p.author_id===user.id)}
+function postActions(p,boardId,back){
+  return '<div class="inline-controls post-owner-actions"><a class="button secondary small" href="#/admin/post/'+esc(boardId)+'/'+esc(p.id)+'">수정</a><button class="danger small" type="button" data-delete-post="'+esc(p.id)+'" data-after-delete="'+esc(back||'')+'">삭제</button></div>';
+}
+async function removeOwnPost(postId){
+  if(!admin||!user)throw Error('로그인한 작성자만 삭제할 수 있습니다.');
+  const p=checked(await db.from('board_posts').select('id,image_paths').eq('id',postId).eq('author_id',user.id).single());
+  checked(await db.from('board_posts').delete().eq('id',postId).eq('author_id',user.id).select('id').single());
+  if(p.image_paths?.length){try{const r=await db.storage.from('board-images').remove(p.image_paths);if(r.error)console.warn('이미지 정리 실패',r.error)}catch(e){console.warn('이미지 정리 실패',e)}}
+}
+function bindOwnerActions(){
+  app.querySelectorAll('[data-delete-post]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('이 게시물을 영구 삭제할까요?'))return;
+    b.disabled=true;try{await removeOwnPost(b.dataset.deletePost);toast('게시물을 삭제했습니다.');if(b.dataset.afterDelete)go(b.dataset.afterDelete);else render()}catch(e){toast(formatError(e));b.disabled=false}
+  });
+  app.querySelectorAll('[data-delete-chapter]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('이 회차를 영구 삭제할까요?'))return;
+    b.disabled=true;try{await api.remove('chapters',b.dataset.deleteChapter);toast('회차를 삭제했습니다.');if(b.dataset.afterDelete)go(b.dataset.afterDelete);else render()}catch(e){toast(formatError(e));b.disabled=false}
+  });
 }
 async function postPage(postId){
   if(demo)return empty('실제 연결 후 게시물을 볼 수 있습니다.');
@@ -379,7 +399,7 @@ async function postPage(postId){
   const b=await getBoard(p.board_id);if(!b)return empty('공개된 게시판을 찾을 수 없습니다.');
   p=(await addPostNames([p]))[0];
   const urls=await imageLinks(p.image_paths);
-  return '<article class="reader">'+breadcrumb(boardHref(b),b.title)+'<header class="reader-head"><h1>'+esc(p.title)+'</h1><div class="meta">'+esc(p.author_name)+' · '+date(p.created_at)+'</div></header><div class="post-detail">'+renderPostBody(p,urls)+'</div><div class="actions"><a class="button secondary" href="'+esc(boardHref(b))+'">목록</a></div></article>';
+  return '<article class="reader">'+breadcrumb(boardHref(b),b.title)+'<header class="reader-head"><h1>'+esc(p.title)+'</h1><div class="meta">'+esc(p.author_name)+' · '+date(p.created_at)+'</div>'+(canEditPost(p)?postActions(p,b.id,boardHref(b)):'')+'</header><div class="post-detail">'+renderPostBody(p,urls)+'</div><div class="actions"><a class="button secondary" href="'+esc(boardHref(b))+'">목록</a></div></article>';
 }
 async function myBoards(){
   return checked(await db.from('boards').select('*').or('owner_id.is.null,owner_id.eq.'+user.id).order('created_at'));
@@ -411,7 +431,7 @@ async function postManager(boardId){
   if(demo)return empty('실제 로그인 후 이용할 수 있습니다.');
   const b=await getBoard(boardId,false);if(!b||b.owner_id!==null&&b.owner_id!==user.id)return empty('접근할 수 없는 게시판입니다.');
   const posts=checked(await db.from('board_posts').select('id,title,visibility,updated_at,image_paths').eq('board_id',boardId).eq('author_id',user.id).order('created_at',{ascending:false}));
-  return breadcrumb('#/admin/boards','게시판 관리')+'<div class="admin-top"><h1>'+esc(b.title)+'</h1><a class="button" href="#/admin/post/'+esc(boardId)+'/new">새 글</a></div>'+(posts.length?'<div class="admin-list">'+posts.map(p=>'<div class="admin-row"><div><h3>'+esc(p.title)+'</h3><span class="meta">'+(p.visibility==='public'?'공개':'비공개/임시저장')+' · '+date(p.updated_at)+'</span></div><a class="button secondary small" href="#/admin/post/'+esc(boardId)+'/'+esc(p.id)+'">편집</a></div>').join('')+'</div>':empty('내가 작성한 글이 없습니다.'));
+  return breadcrumb('#/admin/boards','게시판 관리')+'<div class="admin-top"><h1>'+esc(b.title)+'</h1><a class="button" href="#/admin/post/'+esc(boardId)+'/new">새 글</a></div>'+(posts.length?'<div class="admin-list">'+posts.map(p=>'<div class="admin-row"><div><h3>'+esc(p.title)+'</h3><span class="meta">'+(p.visibility==='public'?'공개':'비공개/임시저장')+' · '+date(p.updated_at)+'</span></div>'+postActions(p,boardId,'')+'</div>').join('')+'</div>':empty('내가 작성한 글이 없습니다.'));
 }
 let editorPost=null;
 async function postEditor(boardId,postId){
@@ -457,8 +477,7 @@ function bindPostEditor(boardId,postId){
   f.onsubmit=e=>{e.preventDefault();save(value('visibility',f))};
   $('#post-draft').onclick=()=>save('private');
   const del=$('#post-delete');if(del)del.onclick=async()=>{if(!confirm('이 게시물을 영구 삭제할까요?'))return;try{
-    checked(await db.from('board_posts').delete().eq('id',activeId).select('id').single());
-    if(original.length){const r=await db.storage.from('board-images').remove(original);if(r.error)console.warn('이미지 정리 실패',r.error)}
+    await removeOwnPost(activeId);
     toast('삭제했습니다.');go('#/admin/posts/'+boardId);
   }catch(e){$('.error',f).textContent=formatError(e)}};
 }
@@ -493,7 +512,7 @@ async function readPage(workId,chapterId){
   try{localStorage.setItem('last:'+workId,chapterId)}catch{}
   const index=cs.findIndex(x=>x.id===chapterId);
   const link=x=>'#/read/'+esc(workId)+'/'+esc(x.id);
-  return '<article class="reader">'+breadcrumb('#/work/'+esc(workId),w.title)+'<header class="reader-head"><div class="meta">'+esc(w.title)+'</div><h1>'+c.number+'화. '+esc(c.title)+'</h1><div class="meta">'+date(c.published_at)+'</div><div class="reader-settings"><button class="secondary small" data-font="-1" aria-label="글자 크기 줄이기">가−</button><button class="secondary small" data-font="1" aria-label="글자 크기 늘리기">가+</button><div class="inline-controls"><select id="line-pref" aria-label="줄 간격"><option value="18">좁게</option><option value="22">보통</option><option value="28">넓게</option></select><select id="theme-pref" aria-label="읽기 배경"><option value="light">밝은 배경</option><option value="sepia">따뜻한 배경</option><option value="dark">어두운 배경</option></select></div></div></header><div class="reader-sheet">'+esc(c.body)+'</div><div class="reader-nav">'+(index>0?'<a class="button secondary" href="'+link(cs[index-1])+'">이전 화</a>':'<span></span>')+'<a class="button secondary" href="#/work/'+esc(workId)+'">목록</a>'+(index>=0&&index<cs.length-1?'<a class="button" href="'+link(cs[index+1])+'">다음 화</a>':'<span></span>')+'</div></article>';
+  return '<article class="reader">'+breadcrumb('#/work/'+esc(workId),w.title)+'<header class="reader-head"><div class="meta">'+esc(w.title)+'</div><h1>'+c.number+'화. '+esc(c.title)+'</h1><div class="meta">'+date(c.published_at)+'</div>'+((demo||admin&&user&&(w.author_id===user.id||siteAdmin))?'<div class="inline-controls post-owner-actions"><a class="button secondary small" href="#/admin/chapter/'+esc(workId)+'/'+esc(chapterId)+'">수정</a><button type="button" class="danger small" data-delete-chapter="'+esc(chapterId)+'" data-after-delete="#/work/'+esc(workId)+'">삭제</button></div>':'')+'<div class="reader-settings"><button class="secondary small" data-font="-1" aria-label="글자 크기 줄이기">가−</button><button class="secondary small" data-font="1" aria-label="글자 크기 늘리기">가+</button><div class="inline-controls"><select id="line-pref" aria-label="줄 간격"><option value="18">좁게</option><option value="22">보통</option><option value="28">넓게</option></select><select id="theme-pref" aria-label="읽기 배경"><option value="light">밝은 배경</option><option value="sepia">따뜻한 배경</option><option value="dark">어두운 배경</option></select></div></div></header><div class="reader-sheet">'+esc(c.body)+'</div><div class="reader-nav">'+(index>0?'<a class="button secondary" href="'+link(cs[index-1])+'">이전 화</a>':'<span></span>')+'<a class="button secondary" href="#/work/'+esc(workId)+'">목록</a>'+(index>=0&&index<cs.length-1?'<a class="button" href="'+link(cs[index+1])+'">다음 화</a>':'<span></span>')+'</div></article>';
 }
 function bindReader(){
   const reader=$('.reader');if(!reader)return;
@@ -525,7 +544,7 @@ function bindLogin(){
   const form=$('#login');if(!form)return;
   form.onsubmit=async e=>{e.preventDefault();const button=$('button',form);button.disabled=true;try{
     checked(await db.auth.signInWithPassword({email:value('email',form),password:value('password',form)}));await checkAuthor();
-    toast('로그인했습니다.');go('#/admin');
+    toast('로그인했습니다.');go(location.hash.startsWith('#/admin/')&&location.hash!=='#/admin/signup'?location.hash:'#/admin');
   }catch(err){$('.error',form).textContent=formatError(err)}finally{button.disabled=false}};
 }
 function bindSignup(){
@@ -601,7 +620,7 @@ function bindWork(workId){
 async function chaptersAdmin(workId){
   const w=await api.work(workId,true);if(!w)return empty('작품이 없습니다.');
   const cs=await api.chapters(workId,true);
-  return breadcrumb('#/admin','작가 공간')+'<div class="admin-top"><div><div class="meta">'+esc(w.title)+'</div><h1>회차 관리</h1></div><a class="button" href="#/admin/chapter/'+esc(workId)+'/new">새 회차</a></div>'+(w.visibility==='draft'?'<p class="notice">이 작품은 비공개 상태입니다. 회차를 발행해도 작품을 공개하기 전까지 독자는 볼 수 없습니다.</p>':'')+(cs.length?'<div class="admin-list">'+cs.map(c=>'<div class="admin-row"><div><h3>'+c.number+'화. '+esc(c.title)+'</h3><span class="badge">'+esc(statuses[c.status])+'</span> <span class="meta">'+date(c.updated_at)+'</span></div><a class="button secondary small" href="#/admin/chapter/'+esc(workId)+'/'+esc(c.id)+'">원고 편집</a></div>').join('')+'</div>':empty('아직 작성된 회차가 없습니다.'));
+  return breadcrumb('#/admin','작가 공간')+'<div class="admin-top"><div><div class="meta">'+esc(w.title)+'</div><h1>회차 관리</h1></div><a class="button" href="#/admin/chapter/'+esc(workId)+'/new">새 회차</a></div>'+(w.visibility==='draft'?'<p class="notice">이 작품은 비공개 상태입니다. 회차를 발행해도 작품을 공개하기 전까지 독자는 볼 수 없습니다.</p>':'')+(cs.length?'<div class="admin-list">'+cs.map(c=>'<div class="admin-row"><div><h3>'+c.number+'화. '+esc(c.title)+'</h3><span class="badge">'+esc(statuses[c.status])+'</span> <span class="meta">'+date(c.updated_at)+'</span></div><div class="inline-controls"><a class="button secondary small" href="#/admin/chapter/'+esc(workId)+'/'+esc(c.id)+'">수정</a><button type="button" class="danger small" data-delete-chapter="'+esc(c.id)+'">삭제</button></div></div>').join('')+'</div>':empty('아직 작성된 회차가 없습니다.'));
 }
 async function chapterEditor(workId,chapterId){
   const w=await api.work(workId,true);if(!w)return empty('작품이 없습니다.');
@@ -641,6 +660,7 @@ async function render(){
   updateActiveTab(isAdmin);
   try{
     if(!demo&&isAdmin)await checkAuthor();
+    else if(!demo&&['post','board','read','work'].includes(seg[0])){try{await checkAuthor()}catch(e){console.warn('계정 확인 실패',e);admin=false;siteAdmin=false}}
     let html, bind=()=>{};
     if(isAdmin&&!demo&&!user&&seg[1]==='signup'){html=signupPage();bind=bindSignup;}
     else if(isAdmin&&!demo&&!user){html=loginPage();bind=bindLogin;}
@@ -666,7 +686,7 @@ async function render(){
     else if(isAdmin&&seg[1]==='chapter'&&seg[2]&&seg[3]){html=await chapterEditor(seg[2],seg[3]);bind=()=>bindChapter(seg[2],seg[3])}
     else html=empty('페이지를 찾을 수 없습니다.');
     if(token!==routeCounter)return;
-    show(html);coverErrors();bind();window.scrollTo(0,0);
+    show(html);coverErrors();bind();bindOwnerActions();window.scrollTo(0,0);
   }catch(error){if(token===routeCounter)bad(error)}
 }
 async function loadOwnerProfile(){

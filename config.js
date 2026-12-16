@@ -4,6 +4,7 @@ window.NOVEL_CONFIG = {
   siteName: "레이나의 미니홈피 아카이브",
   tagline: "소설·습작·기록이 머무는 개인 작업실",
   authorName: "레이나",
+  ownerProfileId: "1412d9f5-2ff3-47aa-b85a-f87847ecc35b",
   theme: "paper", // paper | forest | night
   demoMode: false, // true일 때만 로컬 미리보기 (실제 발행되지 않음)
   supabaseUrl: "https://hqcmlwpupchvawccddaz.supabase.co",

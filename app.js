@@ -3,6 +3,7 @@ const app = document.querySelector('#app');
 const demo = cfg.demoMode === true;
 const storeKey = 'novel-template-preview-v1';
 const prefsKey = 'novel-template-reader-v1';
+const cyPrefsKey = 'novel-cyworld-prefs-v1';
 let db, admin = false, user = null, toastTimer, routeCounter = 0, dirty = false;
 const $ = (s, base=document) => base.querySelector(s);
 const esc = (v='') => String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -12,7 +13,7 @@ const now = () => new Date().toISOString();
 const statuses = {ongoing:'연재 중',completed:'완결',paused:'휴재',draft:'임시저장',published:'공개'};
 const value = (name, form) => String(new FormData(form).get(name) ?? '');
 function urlSafe(url) {
-  try { const u=new URL(url); return ['https:','http:'].includes(u.protocol)?u.href:''; } catch { return ''; }
+  try { const u=new URL(url, location.href); return ['https:','http:'].includes(u.protocol)?u.href:''; } catch { return ''; }
 }
 function cover(work) {
   const url = urlSafe(work.cover_url);
@@ -87,6 +88,151 @@ const api = {
     return db.storage.from('covers').getPublicUrl(path).data.publicUrl;
   }
 };
+
+function readCyPrefs() {
+  try { return JSON.parse(localStorage.getItem(cyPrefsKey) || '{}'); } catch { return {}; }
+}
+function writeCyPrefs(patch) {
+  try {
+    const next = { ...readCyPrefs(), ...patch };
+    localStorage.setItem(cyPrefsKey, JSON.stringify(next));
+    return next;
+  } catch { return patch; }
+}
+
+function initCounter() {
+  const todayKey = 'cy-visit-' + new Date().toISOString().slice(0, 10);
+  const totalKey = 'cy-total-visits';
+  let total = Number(localStorage.getItem(totalKey) || '128');
+  let today = Number(localStorage.getItem(todayKey) || '0');
+  if (!sessionStorage.getItem(todayKey)) {
+    sessionStorage.setItem(todayKey, '1');
+    today += 1;
+    total += 1;
+    localStorage.setItem(todayKey, String(today));
+    localStorage.setItem(totalKey, String(total));
+  }
+  $('#today-count').textContent = String(today);
+  $('#total-count').textContent = String(total);
+}
+
+function initProfileAndSurfing() {
+  const author = cfg.authorName || '작가';
+  $('#header-tagline').textContent = cfg.tagline || '';
+  $('#profile-author').textContent = author;
+  $('#avatar-initial').textContent = author.slice(0, 1) || '작';
+  $('#profile-bio').textContent = cfg.bioText || cfg.tagline || '개인 소설 아카이브';
+
+  const moodSel = $('#today-mood');
+  const moods = Array.isArray(cfg.todayMoods) && cfg.todayMoods.length ? cfg.todayMoods : ['집중', '설렘', '여유'];
+  const savedMood = readCyPrefs().mood || cfg.defaultMood || moods[0];
+  moodSel.innerHTML = moods.map(m => '<option value="'+esc(m)+'" '+(m===savedMood?'selected':'')+'>'+esc(m)+'</option>').join('');
+  moodSel.onchange = () => {
+    writeCyPrefs({ mood: moodSel.value });
+    toast('오늘의 기분을 "'+moodSel.value+'"으로 바꿨어요.');
+  };
+
+  const surfSel = $('#surfing-select');
+  const links = Array.isArray(cfg.surfingLinks) ? cfg.surfingLinks : [];
+  surfSel.innerHTML = '<option value="">어디로 이동할까?</option>' + links.map(item => '<option value="'+esc(item.url)+'">'+esc(item.label)+'</option>').join('');
+  surfSel.onchange = () => {
+    const target = surfSel.value;
+    if (!target) return;
+    if (target.startsWith('#')) go(target);
+    else { const safe = urlSafe(target); if (safe) window.open(safe, '_blank', 'noopener,noreferrer'); }
+    surfSel.value = '';
+  };
+}
+
+function initBgm() {
+  const tracks = Array.isArray(cfg.bgmTracks) ? cfg.bgmTracks : [];
+  const select = $('#bgm-select');
+  const titleEl = $('#bgm-title');
+  const artistEl = $('#bgm-artist');
+  const statusEl = $('#bgm-status');
+  const toggleBtn = $('#bgm-toggle');
+  const prevBtn = $('#bgm-prev');
+  const nextBtn = $('#bgm-next');
+  const volInput = $('#bgm-volume');
+  const audio = $('#bgm-audio');
+  if (!tracks.length) {
+    select.innerHTML = '<option value="">등록된 BGM이 없습니다</option>';
+    toggleBtn.disabled = true;
+    prevBtn.disabled = true;
+    nextBtn.disabled = true;
+    return;
+  }
+  let idx = Math.min(Number(readCyPrefs().bgmIndex) || 0, tracks.length - 1);
+  audio.volume = Number(readCyPrefs().bgmVolume ?? 0.5);
+  volInput.value = String(audio.volume);
+
+  function loadTrack(i, autoPlay=false) {
+    idx = (i + tracks.length) % tracks.length;
+    const t = tracks[idx];
+    select.value = String(idx);
+    titleEl.textContent = t.title || '제목 없는 곡';
+    artistEl.textContent = t.artist || 'BGM';
+    writeCyPrefs({ bgmIndex: idx });
+    const safeUrl = urlSafe(t.url);
+    if (!safeUrl) {
+      audio.removeAttribute('src');
+      statusEl.textContent = 'URL 미설정';
+      toggleBtn.textContent = '재생';
+      return;
+    }
+    if (audio.src !== safeUrl) {
+      audio.src = safeUrl;
+      audio.load();
+    }
+    if (autoPlay) {
+      audio.play().then(() => {
+        statusEl.textContent = 'PLAYING';
+        toggleBtn.textContent = '일시정지';
+      }).catch(() => {
+        statusEl.textContent = 'PAUSED';
+        toggleBtn.textContent = '재생';
+        toast('오디오 재생을 시작할 수 없습니다. 주소를 확인해 주세요.');
+      });
+    } else {
+      statusEl.textContent = audio.paused ? 'READY' : 'PLAYING';
+      toggleBtn.textContent = audio.paused ? '재생' : '일시정지';
+    }
+  }
+
+  select.innerHTML = tracks.map((t, i) => '<option value="'+i+'">'+esc((i+1)+'. '+(t.title||'곡'))+'</option>').join('');
+  select.onchange = () => loadTrack(Number(select.value), !audio.paused);
+  prevBtn.onclick = () => loadTrack(idx - 1, !audio.paused);
+  nextBtn.onclick = () => loadTrack(idx + 1, !audio.paused);
+  toggleBtn.onclick = () => {
+    const safeUrl = urlSafe(tracks[idx]?.url);
+    if (!safeUrl) { toast('config.js의 bgmTracks에 오디오 URL을 먼저 넣어주세요.'); return; }
+    if (audio.paused) {
+      if (!audio.src) audio.src = safeUrl;
+      audio.play().then(() => {
+        statusEl.textContent = 'PLAYING';
+        toggleBtn.textContent = '일시정지';
+      }).catch(err => toast('재생 오류: ' + formatError(err)));
+    } else {
+      audio.pause();
+      statusEl.textContent = 'PAUSED';
+      toggleBtn.textContent = '재생';
+    }
+  };
+  volInput.oninput = () => {
+    audio.volume = Number(volInput.value);
+    writeCyPrefs({ bgmVolume: audio.volume });
+  };
+  audio.onended = () => loadTrack(idx + 1, true);
+  loadTrack(idx, false);
+}
+
+function updateActiveTab(isAdmin) {
+  document.querySelectorAll('.cy-tab').forEach(el => {
+    const active = (el.dataset.tab === 'admin') === isAdmin;
+    el.classList.toggle('active', active);
+  });
+}
+
 function go(hash) { dirty=false; if(location.hash===hash) render(); else location.hash=hash; }
 function show(html) { app.innerHTML=html; document.title=(cfg.siteName||'Novel Land'); }
 function breadcrumb(href,label){return '<a class="breadcrumb" href="'+href+'">‹ '+esc(label)+'</a>'}
@@ -94,10 +240,42 @@ function message(text) { show('<div class="empty">'+esc(text)+'</div>'); }
 function bad(error){show('<div class="panel"><h1>불러오지 못했습니다</h1><p class="error">'+esc(formatError(error))+'</p><button id="retry">다시 시도</button></div>');$('#retry').onclick=render;}
 function empty(text){return '<div class="empty">'+esc(text)+'</div>'}
 function coverErrors(){app.querySelectorAll('.cover img').forEach(im=>{im.addEventListener('error',()=>im.remove());if(im.complete&&!im.naturalWidth)im.remove()})}
+
+async function recentPostsFeed(works) {
+  const chapterGroups = await Promise.all(works.slice(0, 6).map(async w => {
+    const cs = await api.chapters(w.id);
+    return cs.map(c => ({ ...c, workTitle: w.title }));
+  }));
+  const allChapters = chapterGroups.flat().sort((a, b) => (b.published_at || b.updated_at || '').localeCompare(a.published_at || a.updated_at || '')).slice(0, 4);
+  if (!allChapters.length) {
+    return '<p class="meta">아직 발행된 회차가 없습니다. 작가 공간에서 새 글을 올려보세요.</p>';
+  }
+  return '<ul class="cy-feed-list">' + allChapters.map(c =>
+    '<li class="cy-feed-item"><a href="#/read/'+esc(c.work_id)+'/'+esc(c.id)+'"><strong>['+esc(c.workTitle)+']</strong> '+c.number+'화. '+esc(c.title)+'</a><span class="meta">'+date(c.published_at || c.updated_at)+'</span></li>'
+  ).join('') + '</ul>';
+}
+
+function miniroomSection(works) {
+  const roomImg = urlSafe(cfg.miniroomImage);
+  const caption = cfg.miniroomCaption || (cfg.tagline || '이야기가 머무는 미니룸');
+  const latestWork = works[0];
+  return '<section class="cy-miniroom" aria-label="미니룸"><div class="cy-miniroom-bar"><span>Miniroom</span><span class="meta">'+esc(caption)+'</span></div><div class="cy-miniroom-stage">'+(roomImg?'<img src="'+esc(roomImg)+'" alt="미니룸 장면" loading="lazy">':'<div class="cy-room-floor"><div class="cy-room-prop">✦ '+esc(cfg.siteName||'작가의 아카이브')+'</div><p class="meta">'+(latestWork?'최근 연재: '+esc(latestWork.title):'새 이야기를 기다리는 책상')+'</p></div>')+'</div></section>';
+}
+
 async function home(){
   const works=await api.works();
-  return '<section class="hero"><h1>'+esc(cfg.siteName||'Novel Land')+'</h1><p>'+esc(cfg.tagline||'이야기가 머무는 곳')+'</p></section><div class="section-head"><h2>작품 목록</h2><span class="meta">'+works.length+'개 작품</span></div>'+(works.length?'<div class="library">'+works.map(w=>'<a class="book" href="#/work/'+esc(w.id)+'">'+cover(w)+'<div class="book-info"><span class="badge">'+esc(statuses[w.serial_status])+'</span><h3>'+esc(w.title)+'</h3><div class="meta">'+esc(w.genre||'장르 미지정')+'</div><p class="description">'+esc(w.description)+'</p></div></a>').join('')+'</div>':empty('아직 공개된 작품이 없습니다.'));
+  const feedHtml = await recentPostsFeed(works);
+  return (
+    '<div class="cy-home-top">' +
+      '<section class="cy-box"><h2 class="cy-box-title">최근 올라온 글</h2>'+feedHtml+'</section>' +
+      '<section class="cy-box"><h2 class="cy-box-title">아카이브 현황</h2><div class="cy-stat-grid"><div class="cy-stat-cell"><span>공개 작품</span><strong>'+works.length+'</strong></div><div class="cy-stat-cell"><span>작가</span><strong>'+esc(cfg.authorName||'작가')+'</strong></div></div></section>' +
+    '</div>' +
+    miniroomSection(works) +
+    '<div class="section-head"><h2>작품 아카이브</h2><span class="meta">'+works.length+'개 작품</span></div>' +
+    (works.length ? '<div class="library">'+works.map(w=>'<a class="book" href="#/work/'+esc(w.id)+'">'+cover(w)+'<div class="book-info"><span class="badge">'+esc(statuses[w.serial_status])+'</span><h3>'+esc(w.title)+'</h3><div class="meta">'+esc(w.genre||'장르 미지정')+' · '+date(w.updated_at)+'</div><p class="description">'+esc(w.description)+'</p></div></a>').join('')+'</div>' : empty('아직 공개된 작품이 없습니다.'))
+  );
 }
+
 async function workPage(workId){
   const w=await api.work(workId); if(!w)return empty('공개된 작품을 찾을 수 없습니다.');
   const cs=await api.chapters(workId);
@@ -105,7 +283,7 @@ async function workPage(workId){
   let saved='';try{saved=localStorage.getItem('last:'+workId)||''}catch{}
   const recent=cs.find(c=>c.id===saved);
   const link=c=>'#/read/'+esc(workId)+'/'+esc(c.id);
-  return breadcrumb('#/','전체 작품')+'<section class="detail">'+cover(w)+'<div><span class="badge">'+esc(statuses[w.serial_status])+'</span><h1>'+esc(w.title)+'</h1><div class="meta">'+esc(cfg.authorName||'작가')+' · '+esc(w.genre||'소설')+'</div><p class="description">'+esc(w.description)+'</p><div class="actions">'+(first?'<a class="button" href="'+link(first)+'">첫 화 읽기</a><a class="button secondary" href="'+link(last)+'">최신 화</a>':'')+(recent?'<a class="button secondary" href="'+link(recent)+'">이어 읽기</a>':'')+'</div></div></section><div class="section-head"><h2>회차 목록</h2><span class="meta">총 '+cs.length+'화</span></div>'+(cs.length?'<div class="chapter-list">'+cs.map(c=>'<a class="chapter" href="'+link(c)+'"><div><strong class="chapter-title">'+c.number+'화. '+esc(c.title)+'</strong><span class="meta">'+date(c.published_at)+'</span></div><span class="meta">읽기</span></a>').join('')+'</div>':empty('첫 회차를 준비 중입니다.'));
+  return breadcrumb('#/','전체 작품')+'<section class="detail">'+cover(w)+'<div><span class="badge">'+esc(statuses[w.serial_status])+'</span><h1>'+esc(w.title)+'</h1><div class="meta">'+esc(cfg.authorName||'작가')+' · '+esc(w.genre||'소설')+'</div><p class="description">'+esc(w.description)+'</p><div class="actions">'+(first?'<a class="button" href="'+link(first)+'">첫 화 읽기</a><a class="button secondary" href="'+link(last)+'">최신 화</a>':'')+(recent?'<a class="button secondary" href="'+link(recent)+'">이어 읽기</a>':'')+'</div></div></section><div class="section-head"><h2>연재 포스트 목록</h2><span class="meta">총 '+cs.length+'화</span></div>'+(cs.length?'<div class="chapter-list">'+cs.map(c=>'<a class="chapter" href="'+link(c)+'"><div><strong class="chapter-title">'+c.number+'화. '+esc(c.title)+'</strong><span class="meta">'+date(c.published_at)+'</span></div><span class="meta">읽기</span></a>').join('')+'</div>':empty('첫 회차를 준비 중입니다.'));
 }
 function prefs(){try{return {...{size:19,line:1.95,theme:'light'},...JSON.parse(localStorage.getItem(prefsKey)||'{}')}}catch{return {size:19,line:1.95,theme:'light'}}}
 async function readPage(workId,chapterId){
@@ -137,7 +315,7 @@ function bindLogin(){
     checked(await db.auth.signInWithPassword({email:value('email',form),password:value('password',form)}));await checkAuthor();
     if(!admin){await db.auth.signOut();user=null;throw Error('등록된 작가 계정이 아닙니다.');}
     toast('로그인했습니다.');go('#/admin');
-  }catch(err){$('.error',form).textContent=formatError(err);}finally{button.disabled=false}};
+  }catch(err){$('.error',form).textContent=formatError(err)}finally{button.disabled=false}};
 }
 async function adminPage(){
   const works=await api.works(true);
@@ -200,6 +378,7 @@ window.addEventListener('hashchange',()=>{
 async function render(){
   const token=++routeCounter;const hash=location.hash||'#/';routeLast=hash;const seg=hash.slice(2).split('/').filter(Boolean);
   const isAdmin=seg[0]==='admin';
+  updateActiveTab(isAdmin);
   try{
     if(!demo&&isAdmin)await checkAuthor();
     let html, bind=()=>{};
@@ -219,6 +398,9 @@ async function render(){
 async function init(){
   const name=cfg.siteName||'Novel Land';
   $('#brand-name').textContent=name;$('#footer-name').textContent=name;$('#year').textContent=new Date().getFullYear();document.documentElement.dataset.theme=cfg.theme||'paper';
+  initCounter();
+  initProfileAndSurfing();
+  initBgm();
   if(demo){admin=true;const banner=$('#mode-banner');banner.hidden=false;banner.textContent='템플릿 미리보기 · 브라우저에만 저장 · Supabase 미연결';}
   else {
     if(!cfg.supabaseUrl||!cfg.supabaseKey)throw Error('config.js에 Supabase URL과 공개 키를 모두 입력하세요.');

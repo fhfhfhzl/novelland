@@ -1,11 +1,11 @@
 // 사이트의 이름, 필명, 소개 문구를 여기에서 바꾸세요.
 // Publishable key는 웹 공개용입니다. 비밀 키와 비밀번호는 절대 저장하지 마세요.
 window.NOVEL_CONFIG = {
-  siteName: "레이나의 미니홈피 아카이브",
-  tagline: "소설·습작·기록이 머무는 개인 작업실",
+  siteName: "Miette",
+  tagline: "Little pieces of life.",
   authorName: "레이나",
   ownerProfileId: "1412d9f5-2ff3-47aa-b85a-f87847ecc35b",
-  theme: "paper", // paper | forest | night
+  theme: "rococo", // paper | forest | night
   demoMode: false, // true일 때만 로컬 미리보기 (실제 발행되지 않음)
   supabaseUrl: "https://hqcmlwpupchvawccddaz.supabase.co",
   supabaseKey: "sb_publishable_J0a7DvthWr-ogasUGog4sA_8QKc7Qao",
@@ -26,3 +26,4 @@ window.NOVEL_CONFIG = {
     { title: "비가 내린 뒤의 산책길", artist: "Archive BGM 02", url: "" }
   ]
 };
+

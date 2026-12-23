@@ -1,110 +1,29 @@
 <!doctype html>
 <html lang="ko">
-
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="싸이월드 미니홈피 감성의 개인 소설 아카이브">
-  <title>Novel Land</title>
-  <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css">
-  <link rel="stylesheet" href="./style.css?v=type1">
-  <script src="./config.js"></script>
-  <script type="module" src="./app.js?v=owner-actions1"></script>
-  <script defer src="./starlight.js?v=2"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Miette — 일상과 취향, 창작물의 작은 조각을 모으는 공간">
+<meta name="theme-color" content="#f8f4ed">
+<title>Miette</title>
+<link rel="stylesheet" href="./style.css?v=miette1">
+<script src="./config.js?v=miette1"></script>
+<script type="module" src="./app.js?v=miette1"></script>
 </head>
-
 <body>
-  <div id="mode-banner" class="mode-banner" hidden></div>
-
-  <div class="cy-shell">
-    <div class="cy-outer-frame">
-      <div class="cy-top-bar">
-        <div class="cy-counter">
-          <span>TODAY <strong id="today-count">1</strong></span>
-          <span class="cy-divider">|</span>
-          <span>TOTAL <strong id="total-count">1</strong></span>
-        </div>
-        <div class="cy-title-wrap">
-          <a class="brand" href="#/" aria-label="홈"><span id="brand-name">Novel Land</span></a>
-          <span id="header-tagline" class="cy-sub-url"></span>
-        </div>
-        <div class="cy-top-actions">
-          <a class="cy-mini-btn" href="#/">홈</a>
-          <a class="cy-mini-btn" href="#/admin">작가 공간</a>
-        </div>
-      </div>
-
-      <div class="cy-binder-body">
-        <aside class="cy-left-col" aria-label="프로필 및 파도타기">
-          <section class="cy-card cy-profile-card">
-            <div class="cy-mood-row">
-              <span class="cy-mood-label">TODAY IS</span>
-              <select id="today-mood" aria-label="오늘의 기분"></select>
-            </div>
-            <div class="cy-avatar-box">
-              <span id="avatar-initial">작</span>
-              <strong id="profile-author">레이나</strong>
-              <small id="profile-role">ARCHIVE OWNER</small>
-            </div>
-            <p id="profile-bio" class="cy-bio"></p>
-            <div class="cy-profile-meta">
-              <span>연재 아카이브</span>
-              <a class="cy-text-link" href="#/admin">글 쓰기 ›</a>
-            </div>
-            <div class="cy-surfing">
-              <label for="surfing-select" class="cy-surfing-label">★ 일촌 파도타기</label>
-              <select id="surfing-select" aria-label="파도타기 이동">
-                <option value="">어디로 이동할까?</option>
-              </select>
-            </div>
-          </section>
-        </aside>
-
-        <div class="cy-center-col">
-          <main id="app" class="container" tabindex="-1">
-            <p role="status">미니홈피 아카이브를 불러오는 중입니다…</p>
-          </main>
-        </div>
-
-        <nav class="cy-side-tabs" aria-label="미니홈피 탭">
-          <a class="cy-tab" data-tab="home" href="#/">홈</a>
-          <a class="cy-tab" data-tab="admin" href="#/admin">작가공간</a>
-        </nav>
-      </div>
-    </div>
-
-    <aside class="cy-right-widgets" aria-label="BGM 및 위젯">
-      <section class="cy-card cy-bgm-card">
-        <div class="cy-widget-head">
-          <span>♪ JUKEBOX / BGM</span>
-          <span id="bgm-status" class="cy-bgm-badge">READY</span>
-        </div>
-        <div class="cy-bgm-now">
-          <strong id="bgm-title">재생할 곡을 선택하세요</strong>
-          <span id="bgm-artist" class="meta">BGM</span>
-        </div>
-        <select id="bgm-select" class="cy-bgm-select" aria-label="BGM 곡 선택"></select>
-        <div class="cy-bgm-controls">
-          <button type="button" id="bgm-prev" class="secondary small" aria-label="이전 곡">◀</button>
-          <button type="button" id="bgm-toggle" class="small">재생</button>
-          <button type="button" id="bgm-next" class="secondary small" aria-label="다음 곡">▶</button>
-        </div>
-        <label class="cy-vol-row">
-          <span>볼륨</span>
-          <input id="bgm-volume" type="range" min="0" max="1" step="0.05" value="0.5" aria-label="BGM 볼륨">
-        </label>
-        <p id="bgm-note" class="cy-widget-note">config.js의 bgmTracks에 오디오 주소를 넣으면 재생됩니다.</p>
-        <audio id="bgm-audio" preload="none"></audio>
-      </section>
-    </aside>
-  </div>
-
-  <footer class="footer">
-    <span id="footer-name">Novel Land</span>
-    <span>© <span id="year"></span> · All rights reserved.</span>
-  </footer>
-  <div id="toast" role="status" aria-live="polite"></div>
-  <noscript>이 사이트는 JavaScript를 사용합니다.</noscript>
-</body>
-
-</html>
+<div id="mode-banner" class="mode-banner" hidden></div>
+<header class="m-header">
+  <div class="m-top"><a href="#/" class="m-wordmark" id="brand-name">Miette</a><a href="#/authors">공간 탐색</a><a href="#/admin" id="account-link">로그인 / 가입</a></div>
+  <nav class="cy-side-tabs m-nav" aria-label="주 메뉴"></nav>
+</header>
+<main id="app" class="m-main" tabindex="-1"><p role="status">Miette를 불러오는 중입니다…</p></main>
+<footer class="footer"><a id="footer-name" href="#/">Miette</a><span>Little pieces of life.</span><span>© <span id="year"></span> Miette</span></footer>
+<section class="m-player" aria-label="배경 음악 플레이어">
+  <div class="m-playing"><span class="m-record" aria-hidden="true">♪</span><div><strong id="bgm-title">배경 음악</strong><small id="bgm-artist">Miette</small></div></div>
+  <div class="m-player-controls"><button id="bgm-prev" class="secondary small" aria-label="이전 곡">◀</button><button id="bgm-toggle" class="small">재생</button><button id="bgm-next" class="secondary small" aria-label="다음 곡">▶</button></div>
+  <div class="m-player-options"><select id="bgm-select" aria-label="곡 선택"></select><label>볼륨 <input id="bgm-volume" type="range" min="0" max="1" step="0.05" value="0.5" aria-label="볼륨"></label></div>
+  <span id="bgm-status" class="m-status" aria-live="polite">READY</span><audio id="bgm-audio" preload="none"></audio>
+</section>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>이 사이트는 JavaScript를 사용합니다.</noscript>
+</body></html>

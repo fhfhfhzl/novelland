@@ -215,11 +215,11 @@ function initBgm() {
   }
 
   select.innerHTML = tracks.map((t, i) => '<option value="'+i+'">'+esc((i+1)+'. '+(t.title||'곡'))+'</option>').join('');
-  select.onchange = () => loadTrack(Number(select.value), !audio.paused);
+  select.onchange = () => {const i=Number(select.value),playing=!audio.paused;loadTrack(i,playing);initBgm();};
   prevBtn.onclick = () => loadTrack(idx - 1, !audio.paused);
   nextBtn.onclick = () => loadTrack(idx + 1, !audio.paused);
   toggleBtn.onclick = () => {
-    const safeUrl = urlSafe(tracks[idx]?.url);
+    const safeUrl = urlSafe(audio.src||tracks[idx]?.url);
     if (!safeUrl) { toast('등록된 오디오 주소가 없습니다.'); return; }
     if (audio.paused) {
       if (!audio.src) audio.src = safeUrl;
@@ -243,7 +243,7 @@ function initBgm() {
 
 function safeMenuHref(raw){
   const h=String(raw||'').trim();
-  if(['#/','#/works','#/authors','#/about','#/boards'].includes(h)||/^#\/board\/(photos|diary|guestbook|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(h))return h;
+  if(['#/','#/works','#/authors','#/about','#/boards'].includes(h)||/^#\/board\/(photos|diary|guestbook|videos|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(h))return h;
   try{const u=new URL(h);return u.protocol==='https:'?u.href:'';}catch{return '';}
 }
 const defaultMenus=[{label:'HOME',href:'#/'},{label:'사진',href:'#/board/photos'},{label:'일기',href:'#/board/diary'},{label:'방명록',href:'#/board/guestbook'}];
@@ -318,7 +318,7 @@ async function listPublicBoards(){
 }
 async function getBoard(key,publicOnly=true){
   if(demo)return null;
-  let q=db.from('boards').select('*').eq(['photos','diary','guestbook'].includes(key)?'key':'id',key);
+  let q=db.from('boards').select('*').eq(['photos','diary','guestbook','videos'].includes(key)?'key':'id',key);
   if(publicOnly)q=q.eq('visibility','public');
   return checked(await q.maybeSingle());
 }
@@ -357,10 +357,12 @@ async function communityFeed(works){
 }
 async function boardPage(key){
   const board=await getBoard(key);if(!board)return empty('공개된 게시판을 찾을 수 없습니다.');
-  let posts=checked(await db.from('board_posts').select('id,board_id,author_id,title,body,image_paths,created_at,updated_at,visibility').eq('board_id',board.id).eq('visibility','public').order('created_at',{ascending:false}).limit(100));
+  let posts=checked(await db.from('board_posts').select('id,board_id,author_id,title,body,image_paths,video_url,created_at,updated_at,visibility').eq('board_id',board.id).eq('visibility','public').order('created_at',{ascending:false}).limit(100));
   posts=await addPostNames(posts);
   const header=breadcrumb('#/boards','전체 게시판')+'<div class="section-head"><div><h2>'+esc(board.title)+'</h2><p class="description">'+esc(board.description)+'</p></div><a class="button small" href="#/admin/post/'+esc(board.id)+'/new">글 쓰기</a></div>';
   if(!posts.length)return header+empty('아직 게시물이 없습니다.');
+  if(board.key==='diary')return header+'<div class="m-diary-filter"><label for="diary-month">날짜별 기록</label><input id="diary-month" type="month"><button id="diary-all" class="secondary small">전체 날짜</button></div><div id="diary-rows">'+posts.map(p=>'<article class="m-diary-row" data-month="'+esc(p.created_at.slice(0,7))+'"><time class="meta">'+date(p.created_at)+'</time><div><h3><a href="#/post/'+esc(p.id)+'">'+esc(p.title)+'</a></h3><p>'+esc((p.body||'').slice(0,100))+'</p><span class="meta">'+esc(p.author_name)+'</span></div></article>').join('')+'</div><p id="diary-empty" class="meta" hidden>해당 월에 기록이 없습니다.</p>';
+
   if(board.layout==='gallery'){
     const first=posts.map(p=>p.image_paths?.[0]).filter(Boolean);
     const links=await imageLinks(first);const map=new Map(first.map((p,i)=>[p,links[i]]));
@@ -399,7 +401,7 @@ async function postPage(postId){
   const b=await getBoard(p.board_id);if(!b)return empty('공개된 게시판을 찾을 수 없습니다.');
   p=(await addPostNames([p]))[0];
   const urls=await imageLinks(p.image_paths);
-  return '<article class="reader">'+breadcrumb(boardHref(b),b.title)+'<header class="reader-head"><h1>'+esc(p.title)+'</h1><div class="meta">'+esc(p.author_name)+' · '+date(p.created_at)+'</div>'+(canEditPost(p)?postActions(p,b.id,boardHref(b)):'')+'</header><div class="post-detail">'+renderPostBody(p,urls)+'</div><div class="actions"><a class="button secondary" href="'+esc(boardHref(b))+'">목록</a></div></article>';
+  return '<article class="reader">'+breadcrumb(boardHref(b),b.title)+'<header class="reader-head"><h1>'+esc(p.title)+'</h1><div class="meta">'+esc(p.author_name)+' · '+date(p.created_at)+'</div>'+(canEditPost(p)?postActions(p,b.id,boardHref(b)):'')+'</header><div class="post-detail">'+renderPostBody(p,urls)+mietteVideoMarkup(p.video_url)+'</div><div class="actions"><a class="button secondary" href="'+esc(boardHref(b))+'">목록</a></div></article>'+await mietteComments('post',postId,p.author_id).catch(e=>'<p class="notice">댓글을 불러오지 못했습니다. '+esc(formatError(e))+'</p>');
 }
 async function myBoards(){
   return checked(await db.from('boards').select('*').or('owner_id.is.null,owner_id.eq.'+user.id).order('created_at'));
@@ -440,7 +442,7 @@ async function postEditor(boardId,postId){
   const p=postId==='new'?null:checked(await db.from('board_posts').select('*').eq('id',postId).eq('board_id',boardId).eq('author_id',user.id).maybeSingle());
   if(postId!=='new'&&!p)return empty('게시물을 수정할 권한이 없습니다.');
   editorPost={post:p,urls:p?await imageLinks(p.image_paths):[]};
-  return '<div class="editor">'+breadcrumb('#/admin/posts/'+esc(boardId),b.title)+'<h1>'+(p?'게시물 편집':'새 게시물')+'</h1><section class="panel"><form id="post-form" class="form"><label>제목<input name="title" required maxlength="200" value="'+esc(p?.title)+'"></label><label>본문<textarea name="body" class="manuscript" maxlength="200000" placeholder="내용을 작성하세요.">'+esc(p?.body)+'</textarea></label><div class="section-head"><h2>이미지</h2><label class="button secondary small image-add-label">사진 추가<input type="file" id="post-files" multiple accept="image/jpeg,image/png,image/webp,image/gif"></label></div><p class="meta">최대 30장, 이미지당 10MB. 순서를 변경할 수 있고, 본문에 [사진:1]처럼 입력하면 그 위치에 사진이 삽입됩니다.</p><div id="post-image-editor" class="post-image-editor"></div><label>공개 범위<select name="visibility">'+options({private:'나만 보기 / 임시저장',public:'전체 공개'},p?.visibility||'private')+'</select></label>'+(b.visibility==='private'?'<p class="notice">게시판이 비공개이므로 글을 공개로 설정해도 다른 사람에게 보이지 않습니다.</p>':'')+'<div class="actions"><button type="submit">저장</button><button type="button" id="post-draft" class="secondary">임시저장</button>'+(p?'<button type="button" id="post-delete" class="danger">삭제</button>':'')+'</div><div class="error" role="alert"></div></form></section></div>';
+  return '<div class="editor">'+breadcrumb('#/admin/posts/'+esc(boardId),b.title)+'<h1>'+(p?'게시물 편집':'새 게시물')+'</h1><section class="panel"><form id="post-form" class="form"><label>제목<input name="title" required maxlength="200" value="'+esc(p?.title)+'"></label><label>본문<textarea name="body" class="manuscript" maxlength="200000" placeholder="내용을 작성하세요.">'+esc(p?.body)+'</textarea></label><label>영상 주소 (선택)<input name="video_url" type="url" maxlength="2048" value="'+esc(p?.video_url)+'" placeholder="YouTube 또는 HTTPS MP4/WebM 주소"></label><div class="section-head"><h2>이미지</h2><label class="button secondary small image-add-label">사진 추가<input type="file" id="post-files" multiple accept="image/jpeg,image/png,image/webp,image/gif"></label></div><p class="meta">최대 30장, 이미지당 10MB. 순서를 변경할 수 있고, 본문에 [사진:1]처럼 입력하면 그 위치에 사진이 삽입됩니다.</p><div id="post-image-editor" class="post-image-editor"></div><label>공개 범위<select name="visibility">'+options({private:'나만 보기 / 임시저장',public:'전체 공개'},p?.visibility||'private')+'</select></label>'+(b.visibility==='private'?'<p class="notice">게시판이 비공개이므로 글을 공개로 설정해도 다른 사람에게 보이지 않습니다.</p>':'')+'<div class="actions"><button type="submit">저장</button><button type="button" id="post-draft" class="secondary">임시저장</button>'+(p?'<button type="button" id="post-delete" class="danger">삭제</button>':'')+'</div><div class="error" role="alert"></div></form></section></div>';
 }
 function bindPostEditor(boardId,postId){
   const f=$('#post-form');if(!f||!editorPost)return;
@@ -461,14 +463,15 @@ function bindPostEditor(boardId,postId){
     if(!f.reportValidity())return;
     busy=true;const buttons=f.querySelectorAll('button,input[type=file]');buttons.forEach(b=>b.disabled=true);$('.error',f).textContent='';
     try{
-      const title=value('title',f).trim(),body=value('body',f);
+      const title=value('title',f).trim(),body=value('body',f),video_url=value('video_url',f).trim();
+      if(video_url&&!mietteVideoInfo(video_url))throw Error('YouTube 또는 HTTPS 영상 파일 주소를 입력하세요.');
       if(!title)throw Error('제목을 입력하세요.');
-      if(visibility==='public'&&!body.trim()&&!items.length)throw Error('글 또는 이미지를 한 개 이상 입력하세요.');
+      if(visibility==='public'&&!body.trim()&&!items.length&&!video_url)throw Error('글 또는 이미지를 한 개 이상 입력하세요.');
       if(!activeId){const draft=checked(await db.from('board_posts').insert({board_id:boardId,author_id:user.id,title,body,visibility:'private'}).select('id').single());activeId=draft.id}
       const exts={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif'};
       for(const item of items){if(item.path)continue;const path=user.id+'/'+activeId+'/'+id()+'.'+exts[item.file.type];checked(await db.storage.from('board-images').upload(path,item.file,{contentType:item.file.type,upsert:false}));item.path=path;URL.revokeObjectURL(item.url);item.file=null;item.url=null;}
       const paths=items.map(i=>i.path);
-      checked(await db.from('board_posts').update({title,body,image_paths:paths,visibility,updated_at:now()}).eq('id',activeId).select('id').single());
+      checked(await db.from('board_posts').update({title,body,video_url,image_paths:paths,visibility,updated_at:now()}).eq('id',activeId).select('id').single());
       const gone=[...removed].filter(p=>!paths.includes(p));
       if(gone.length){const r=await db.storage.from('board-images').remove(gone);if(r.error)console.warn('사용하지 않는 이미지 정리 실패',r.error);}
       toast(visibility==='public'?'게시물을 발행했습니다.':'비공개 저장했습니다.');go('#/admin/posts/'+boardId);
@@ -512,7 +515,7 @@ async function readPage(workId,chapterId){
   try{localStorage.setItem('last:'+workId,chapterId)}catch{}
   const index=cs.findIndex(x=>x.id===chapterId);
   const link=x=>'#/read/'+esc(workId)+'/'+esc(x.id);
-  return '<article class="reader">'+breadcrumb('#/work/'+esc(workId),w.title)+'<header class="reader-head"><div class="meta">'+esc(w.title)+'</div><h1>'+c.number+'화. '+esc(c.title)+'</h1><div class="meta">'+date(c.published_at)+'</div>'+((demo||admin&&user&&(w.author_id===user.id||siteAdmin))?'<div class="inline-controls post-owner-actions"><a class="button secondary small" href="#/admin/chapter/'+esc(workId)+'/'+esc(chapterId)+'">수정</a><button type="button" class="danger small" data-delete-chapter="'+esc(chapterId)+'" data-after-delete="#/work/'+esc(workId)+'">삭제</button></div>':'')+'<div class="reader-settings"><button class="secondary small" data-font="-1" aria-label="글자 크기 줄이기">가−</button><button class="secondary small" data-font="1" aria-label="글자 크기 늘리기">가+</button><div class="inline-controls"><select id="line-pref" aria-label="줄 간격"><option value="18">좁게</option><option value="22">보통</option><option value="28">넓게</option></select><select id="theme-pref" aria-label="읽기 배경"><option value="light">밝은 배경</option><option value="sepia">따뜻한 배경</option><option value="dark">어두운 배경</option></select></div></div></header><div class="reader-sheet">'+esc(c.body)+'</div><div class="reader-nav">'+(index>0?'<a class="button secondary" href="'+link(cs[index-1])+'">이전 화</a>':'<span></span>')+'<a class="button secondary" href="#/work/'+esc(workId)+'">목록</a>'+(index>=0&&index<cs.length-1?'<a class="button" href="'+link(cs[index+1])+'">다음 화</a>':'<span></span>')+'</div></article>';
+  return '<article class="reader">'+breadcrumb('#/work/'+esc(workId),w.title)+'<header class="reader-head"><div class="meta">'+esc(w.title)+'</div><h1>'+c.number+'화. '+esc(c.title)+'</h1><div class="meta">'+date(c.published_at)+'</div>'+((demo||admin&&user&&(w.author_id===user.id||siteAdmin))?'<div class="inline-controls post-owner-actions"><a class="button secondary small" href="#/admin/chapter/'+esc(workId)+'/'+esc(chapterId)+'">수정</a><button type="button" class="danger small" data-delete-chapter="'+esc(chapterId)+'" data-after-delete="#/work/'+esc(workId)+'">삭제</button></div>':'')+'<div class="reader-settings"><button class="secondary small" data-font="-1" aria-label="글자 크기 줄이기">가−</button><button class="secondary small" data-font="1" aria-label="글자 크기 늘리기">가+</button><div class="inline-controls"><select id="line-pref" aria-label="줄 간격"><option value="18">좁게</option><option value="22">보통</option><option value="28">넓게</option></select><select id="theme-pref" aria-label="읽기 배경"><option value="light">밝은 배경</option><option value="sepia">따뜻한 배경</option><option value="dark">어두운 배경</option></select></div></div></header><div class="reader-sheet">'+esc(c.body)+'</div><div class="reader-nav">'+(index>0?'<a class="button secondary" href="'+link(cs[index-1])+'">이전 화</a>':'<span></span>')+'<a class="button secondary" href="#/work/'+esc(workId)+'">목록</a>'+(index>=0&&index<cs.length-1?'<a class="button" href="'+link(cs[index+1])+'">다음 화</a>':'<span></span>')+'</div></article>'+await mietteComments('chapter',chapterId,w.author_id).catch(e=>'<p class="notice">댓글을 불러오지 못했습니다. '+esc(formatError(e))+'</p>');
 }
 function bindReader(){
   const reader=$('.reader');if(!reader)return;
@@ -522,10 +525,10 @@ function bindReader(){
   $('#line-pref').onchange=e=>{p.line=Number(e.target.value);apply()};$('#theme-pref').onchange=e=>{p.theme=e.target.value;apply()};apply();
 }
 function loginPage(){
-  return '<div class="editor"><h1>작가 로그인</h1><section class="panel"><form id="login" class="form"><label>이메일<input name="email" type="email" required autocomplete="username"></label><label>비밀번호<input name="password" type="password" required autocomplete="current-password"></label><button type="submit">로그인</button><div class="error" role="alert"></div></form><p class="meta">처음 방문하셨나요? 가입 후 작가 승인을 신청할 수 있습니다.</p><a class="button secondary" href="#/admin/signup">회원가입</a></section></div>';
+  return '<div class="editor"><h1>Miette 로그인</h1><section class="panel"><form id="login" class="form"><label>이메일<input name="email" type="email" required autocomplete="username"></label><label>비밀번호<input name="password" type="password" required autocomplete="current-password"></label><button type="submit">로그인</button><div class="error" role="alert"></div></form><button id="google-login" class="button secondary m-login-google" type="button">Google로 로그인</button><p class="meta">처음 방문하셨나요? 회원가입 후 나만의 공간을 만들어 보세요.</p><a class="button secondary" href="#/admin/signup">회원가입</a></section></div>';
 }
 function signupPage(){
-  return '<div class="editor">'+breadcrumb('#/admin','로그인')+'<h1>회원가입</h1><section class="panel"><form id="signup" class="form"><label>이메일<input name="email" type="email" required autocomplete="username"></label><label>비밀번호<input name="password" type="password" minlength="8" required autocomplete="new-password"></label><p class="meta">가입 후 이메일을 인증하고 로그인하세요. 작가 승인 후 연재할 수 있습니다.</p><button type="submit">가입하기</button><div class="error" role="alert"></div><div id="signup-result" role="status"></div></form></section></div>';
+  return '<div class="editor">'+breadcrumb('#/admin','로그인')+'<h1>회원가입</h1><section class="panel"><form id="signup" class="form"><label>이메일<input name="email" type="email" required autocomplete="username"></label><label>비밀번호<input name="password" type="password" minlength="8" required autocomplete="new-password"></label><p class="meta">가입 후 이메일을 인증하고 로그인하세요. 나만의 공간을 만들 수 있습니다.</p><button type="submit">가입하기</button><div class="error" role="alert"></div><div id="signup-result" role="status"></div></form></section></div>';
 }
 async function checkAuthor(){
   if(demo){admin=true;siteAdmin=true;return;}
@@ -544,7 +547,7 @@ function bindLogin(){
   const form=$('#login');if(!form)return;
   form.onsubmit=async e=>{e.preventDefault();const button=$('button',form);button.disabled=true;try{
     checked(await db.auth.signInWithPassword({email:value('email',form),password:value('password',form)}));await checkAuthor();
-    toast('로그인했습니다.');go(location.hash.startsWith('#/admin/')&&location.hash!=='#/admin/signup'?location.hash:'#/admin');
+    toast('로그인했습니다.');go(mietteReturn());
   }catch(err){$('.error',form).textContent=formatError(err)}finally{button.disabled=false}};
 }
 function bindSignup(){
@@ -557,7 +560,7 @@ function bindSignup(){
   }catch(err){$('.error',form).textContent=formatError(err)}finally{b.disabled=false}};
 }
 function memberPage(){
-  let body=membership?.role==='pending'?'<p class="notice">작가 승인 대기 중입니다. 관리자에게 신청한 필명을 알려 주세요.</p>':membership?.role==='suspended'?'<p class="notice">현재 작가 권한이 중지되었습니다. 관리자에게 문의하세요.</p>':'<form id="member-request" class="form"><label>사용할 필명<input name="display_name" required maxlength="60"></label><p class="meta">관리자의 승인 후 작품을 등록할 수 있습니다.</p><button type="submit">작가 신청</button><div class="error" role="alert"></div></form>';
+  let body=membership?.role==='pending'?'<p class="notice">작가 승인 대기 중입니다. 관리자에게 신청한 필명을 알려 주세요.</p>':membership?.role==='suspended'?'<p class="notice">현재 작가 권한이 중지되었습니다. 관리자에게 문의하세요.</p>':'<form id="member-request" class="form"><label>사용할 필명<input name="display_name" required maxlength="60"></label><p class="meta">공간을 개설하면 글, 사진, 영상과 소설을 등록할 수 있습니다.</p><button type="submit">내 공간 만들기</button><div class="error" role="alert"></div></form>';
   return '<div class="editor"><div class="admin-top"><h1>나의 계정</h1><button id="logout" class="secondary small">로그아웃</button></div><section class="panel">'+body+'</section></div>';
 }
 function bindLogout(){
@@ -566,8 +569,8 @@ function bindLogout(){
 function bindMember(){
   bindLogout();const form=$('#member-request');if(!form)return;
   form.onsubmit=async e=>{e.preventDefault();const b=$('button',form);b.disabled=true;try{
-    checked(await db.from('authors').insert({user_id:user.id,role:'pending',display_name:value('display_name',form).trim()}));
-    toast('작가 신청이 접수되었습니다.');go('#/admin');
+    checked(await db.from('authors').insert({user_id:user.id,role:'author',display_name:value('display_name',form).trim()}));
+    toast('내 공간을 만들었습니다.');go('#/admin');
   }catch(err){$('.error',form).textContent=formatError(err)}finally{b.disabled=false}};
 }
 async function membersPage(){
@@ -584,7 +587,7 @@ function bindMembers(){
 async function profilePage(){
   if(demo)return empty('실제 로그인 후 프로필을 설정할 수 있습니다.');
   const p=checked(await db.from('author_profiles').select('*').eq('user_id',user.id).maybeSingle());
-  return '<div class="editor">'+breadcrumb('#/admin','작가 공간')+'<h1>내 프로필</h1><section class="panel"><form id="profile-form" class="form"><label>필명<input name="display_name" required maxlength="60" value="'+esc(p?.display_name||membership?.display_name||'')+'"></label><label>프로필 사진 URL<input name="avatar_url" type="url" value="'+esc(p?.avatar_url||'')+'"></label><label>프로필 사진 업로드<input type="file" id="profile-photo" accept="image/png,image/jpeg,image/webp"></label><label>소개<textarea name="bio" rows="5" maxlength="1000">'+esc(p?.bio||'')+'</textarea></label><div class="actions"><button type="submit">프로필 저장</button></div><div class="error" role="alert"></div></form></section></div>';
+  return '<div class="editor">'+breadcrumb('#/admin','작가 공간')+'<h1>내 프로필</h1><section class="panel"><form id="profile-form" class="form"><label>필명<input name="display_name" required maxlength="60" value="'+esc(p?.display_name||membership?.display_name||'')+'"></label><label>프로필 사진 URL<input name="avatar_url" type="url" value="'+esc(p?.avatar_url||'')+'"></label><label>프로필 사진 업로드<input type="file" id="profile-photo" accept="image/png,image/jpeg,image/webp"></label><label>소개<textarea name="bio" rows="5" maxlength="1000">'+esc(p?.bio||'')+'</textarea></label><label>개인 공간 테마<select name="theme">'+options(mietteThemes,p?.theme||'rococo')+'</select></label><label>나의 배경 음악 제목<input name="music_title" maxlength="100" value="'+esc(p?.music_title)+'"></label><label>재생할 오디오 주소 (HTTPS)<input name="music_url" type="url" maxlength="2048" value="'+esc(p?.music_url)+'"></label><div class="actions"><button type="submit">프로필 저장</button></div><div class="error" role="alert"></div></form></section></div>';
 }
 function bindProfile(){
   const form=$('#profile-form');if(!form)return;form.oninput=()=>{dirty=true};
@@ -592,13 +595,13 @@ function bindProfile(){
     let avatar=value('avatar_url',form).trim();
     if(avatar&&!urlSafe(avatar))throw Error('올바른 사진 주소를 입력하세요.');
     const file=$('#profile-photo').files?.[0];if(file)avatar=await api.upload(file);
-    checked(await db.from('author_profiles').upsert({user_id:user.id,display_name:value('display_name',form).trim(),avatar_url:avatar,bio:value('bio',form)}));
+    checked(await db.from('author_profiles').upsert({user_id:user.id,display_name:value('display_name',form).trim(),avatar_url:avatar,bio:value('bio',form),theme:value('theme',form),music_url:value('music_url',form).trim(),music_title:value('music_title',form).trim()}));
     toast('프로필을 저장했습니다.');go('#/admin');
   }catch(err){$('.error',form).textContent=formatError(err)}finally{b.disabled=false}};
 }
 async function adminPage(){
   const works=await api.works(true);
-  return '<div class="admin-top"><h1>작가 공간</h1>'+(demo?'<span class="badge">로컬 미리보기</span>':'<button id="logout" class="secondary small">로그아웃</button>')+'</div>'+(demo?'<p class="notice">현재 작업은 이 브라우저에만 저장됩니다. 실제 연재는 config.js의 demoMode를 false로 설정하세요.</p>':'<div class="actions"><a class="button" href="#/admin/boards">게시판 관리</a><a class="button secondary" href="#/admin/profile">내 프로필</a>'+(siteAdmin?'<a class="button secondary" href="#/admin/members">회원 관리</a><a class="button" href="#/admin/settings">사이트 꾸미기</a>':'')+'</div>')+'<div class="section-head"><h2>'+(siteAdmin&&!demo?'전체 작품 관리':'내 작품')+'</h2><a class="button" href="#/admin/work/new">새 작품</a></div>'+(works.length?'<div class="admin-list">'+works.map(w=>'<div class="admin-row"><div><h3>'+esc(w.title)+'</h3><span class="badge">'+esc(statuses[w.visibility])+'</span> <span class="meta">'+esc(statuses[w.serial_status])+' · '+date(w.updated_at)+'</span></div><div class="inline-controls"><a class="button secondary small" href="#/admin/work/'+esc(w.id)+'">작품 설정</a><a class="button small" href="#/admin/chapters/'+esc(w.id)+'">회차 관리</a></div></div>').join('')+'</div>':empty('새 작품을 등록해 연재를 시작하세요.'));
+  return '<div class="admin-top"><h1>작가 공간</h1>'+(demo?'<span class="badge">로컬 미리보기</span>':'<button id="logout" class="secondary small">로그아웃</button>')+'</div>'+(demo?'<p class="notice">현재 작업은 이 브라우저에만 저장됩니다. 실제 연재는 config.js의 demoMode를 false로 설정하세요.</p>':'<div class="actions"><a class="button" href="#/admin/boards">게시판 관리</a><a class="button secondary" href="#/admin/profile">내 공간 꾸미기</a><a class="button secondary" href="#/space/'+esc(user.id)+'">내 공간 방문</a>'+(siteAdmin?'<a class="button secondary" href="#/admin/members">회원 관리</a><a class="button" href="#/admin/settings">음악·사이트 설정</a>':'')+'</div>')+'<div class="section-head"><h2>'+(siteAdmin&&!demo?'전체 작품 관리':'내 작품')+'</h2><a class="button" href="#/admin/work/new">새 작품</a></div>'+(works.length?'<div class="admin-list">'+works.map(w=>'<div class="admin-row"><div><h3>'+esc(w.title)+'</h3><span class="badge">'+esc(statuses[w.visibility])+'</span> <span class="meta">'+esc(statuses[w.serial_status])+' · '+date(w.updated_at)+'</span></div><div class="inline-controls"><a class="button secondary small" href="#/admin/work/'+esc(w.id)+'">작품 설정</a><a class="button small" href="#/admin/chapters/'+esc(w.id)+'">회차 관리</a></div></div>').join('')+'</div>':empty('새 작품을 등록해 연재를 시작하세요.'));
 }
 function options(items,current){return Object.entries(items).map(([v,l])=>'<option value="'+v+'" '+(v===current?'selected':'')+'>'+esc(l)+'</option>').join('')}
 async function workEditor(workId){
@@ -660,17 +663,19 @@ async function render(){
   updateActiveTab(isAdmin);
   try{
     if(!demo&&isAdmin)await checkAuthor();
-    else if(!demo&&['post','board','read','work'].includes(seg[0])){try{await checkAuthor()}catch(e){console.warn('계정 확인 실패',e);admin=false;siteAdmin=false}}
+    else if(!demo){try{await checkAuthor()}catch(e){console.warn('계정 확인 실패',e);admin=false;siteAdmin=false}}
     let html, bind=()=>{};
     if(isAdmin&&!demo&&!user&&seg[1]==='signup'){html=signupPage();bind=bindSignup;}
-    else if(isAdmin&&!demo&&!user){html=loginPage();bind=bindLogin;}
+    else if(isAdmin&&!demo&&!user){html=loginPage();bind=()=>{bindLogin();mietteBindGoogle()};}
     else if(isAdmin&&!admin){html=memberPage();bind=bindMember;}
-    else if(!seg.length)html=await home();
+    else if(!seg.length)html=await mietteHome();
     else if(seg[0]==='works')html=await worksPage();
     else if(seg[0]==='boards')html=await boardDirectory();
     else if(seg[0]==='board'&&seg[1])html=await boardPage(seg[1]);
     else if(seg[0]==='post'&&seg[1])html=await postPage(seg[1]);
-    else if(seg[0]==='authors'||seg[0]==='about')html=await authorsPage();
+    else if(seg[0]==='authors'||seg[0]==='about')html=await miettePeople();
+    else if(seg[0]==='space'&&seg[1]){html=await mietteSpace(seg[1]);bind=mietteBindSpace;}
+    else if(seg[0]==='guestbook')html=await mietteGuestbook(seg[1]||cfg.ownerProfileId);
     else if(seg[0]==='work'&&seg[1])html=await workPage(seg[1]);
     else if(seg[0]==='read'&&seg[1]&&seg[2]){html=await readPage(seg[1],seg[2]);bind=bindReader}
     else if(isAdmin&&!seg[1]){html=await adminPage();bind=bindLogout;}
@@ -686,7 +691,7 @@ async function render(){
     else if(isAdmin&&seg[1]==='chapter'&&seg[2]&&seg[3]){html=await chapterEditor(seg[2],seg[3]);bind=()=>bindChapter(seg[2],seg[3])}
     else html=empty('페이지를 찾을 수 없습니다.');
     if(token!==routeCounter)return;
-    show(html);coverErrors();bind();bindOwnerActions();window.scrollTo(0,0);
+    document.documentElement.dataset.theme='rococo';$('#account-link').textContent=user?'내 작업실':'로그인 / 가입';show(html);coverErrors();bind();bindOwnerActions();mietteBindSocial();mietteBindVideos();mietteBindDiary();window.scrollTo(0,0);
   }catch(error){if(token===routeCounter)bad(error)}
 }
 async function loadOwnerProfile(){
@@ -706,7 +711,7 @@ let dynamicMenuOptions={};
 async function settingsPage(){
   dynamicMenuOptions=Object.fromEntries((await listPublicBoards()).map(b=>[boardHref(b),b.title]));
   const color=roomColor(cfg.roomColor);
-  return '<div class="editor site-customizer">'+breadcrumb('#/admin','작가 공간')+'<div class="admin-top"><h1>사이트 꾸미기</h1></div><form id="site-settings-form" class="form"><section class="panel"><h2>소개 및 테마</h2><label>사이트 이름<input name="siteName" required maxlength="80" value="'+esc(cfg.siteName)+'"></label><label>소개 문구<input name="tagline" maxlength="160" value="'+esc(cfg.tagline)+'"></label><label>테마<select name="theme">'+options({magic:'마법소녀 테마',paper:'밝은 테마',forest:'숲 테마',night:'어두운 테마'},cfg.theme||'paper')+'</select></label><label>글꼴<select name="fontStyle">'+options({default:'기본',serif:'명조 계열',sans:'고딕 계열'},cfg.fontStyle||'default')+'</select></label><label class="settings-check"><input name="customColors" type="checkbox" '+(cfg.customColors?'checked':'')+'> 직접 색상 선택</label><div class="form-grid"><label>강조 색상<input name="accentColor" type="color" value="'+roomColor(cfg.accentColor||'#30343c')+'"></label><label>페이지 배경<input name="pageColor" type="color" value="'+roomColor(cfg.pageColor||'#f8f8f9')+'"></label></div><p class="meta">프로필 사진과 필명은 <a class="text-link" href="#/admin/profile">내 프로필</a>에서 변경합니다.</p></section><section class="panel"><div class="section-head"><h2>메뉴 편집</h2><button type="button" class="secondary small" id="add-menu">메뉴 추가</button></div><p class="meta">작가 공간은 항상 표시됩니다. 메뉴 순서와 이름을 자유롭게 바꿔 보세요.</p><div id="menu-editor-list"></div></section><section class="panel"><h2>미니룸</h2><label>미니룸 소개<input name="miniroomCaption" maxlength="160" value="'+esc(cfg.miniroomCaption)+'"></label><div class="form-grid"><label>벽 색상<input name="roomColor" type="color" value="'+color+'"></label><label>배경 이미지 URL<input name="miniroomImage" value="'+esc(cfg.miniroomImage)+'" placeholder="https://..."></label></div><label>배경 이미지 업로드<input id="room-file" type="file" accept="image/png,image/jpeg,image/webp"></label><div id="room-editor-preview"></div><div class="inline-controls"><select id="room-prop" aria-label="소품 종류">'+Object.entries(roomProps).map(([k,v])=>'<option value="'+k+'">'+v.icon+' '+v.label+'</option>').join('')+'</select><button type="button" class="secondary small" id="add-prop">소품 추가</button><button type="button" class="secondary small" id="remove-prop" disabled>선택 소품 삭제</button></div><div class="inline-controls" id="room-nudge"><button type="button" class="secondary small" data-dx="-5" data-dy="0">왼쪽</button><button type="button" class="secondary small" data-dx="5" data-dy="0">오른쪽</button><button type="button" class="secondary small" data-dx="0" data-dy="-5">위</button><button type="button" class="secondary small" data-dx="0" data-dy="5">아래</button></div><p class="meta">소품을 선택하여 움직이거나 드래그해 위치를 바꿀 수 있습니다.</p></section><section class="panel"><div class="section-head"><h2>배경 음악</h2><button type="button" class="secondary small" id="add-track">곡 추가</button></div><p class="meta">재생 가능한 직접 오디오 주소 또는 사용 권한이 있는 음악 파일을 올릴 수 있습니다. 파일당 20MB 이하. 방문자가 직접 재생 버튼을 누릅니다.</p><div id="track-editor-list"></div></section><div class="settings-save"><button type="submit" id="save-site">사이트 설정 저장</button><span id="settings-status" role="status"></span></div><div class="error" id="settings-error" role="alert"></div></form></div>';
+  return '<div class="editor site-customizer">'+breadcrumb('#/admin','작가 공간')+'<div class="admin-top"><h1>사이트 꾸미기</h1></div><form id="site-settings-form" class="form"><section class="panel"><h2>소개 및 테마</h2><label>사이트 이름 (브랜드는 Miette로 고정)<input name="siteName" required maxlength="80" value="'+esc(cfg.siteName)+'"></label><label>소개 문구<input name="tagline" maxlength="160" value="'+esc(cfg.tagline)+'"></label><label>테마<select name="theme">'+options({magic:'마법소녀 테마',paper:'밝은 테마',forest:'숲 테마',night:'어두운 테마'},cfg.theme||'paper')+'</select></label><label>글꼴<select name="fontStyle">'+options({default:'기본',serif:'명조 계열',sans:'고딕 계열'},cfg.fontStyle||'default')+'</select></label><label class="settings-check"><input name="customColors" type="checkbox" '+(cfg.customColors?'checked':'')+'> 직접 색상 선택</label><div class="form-grid"><label>강조 색상<input name="accentColor" type="color" value="'+roomColor(cfg.accentColor||'#30343c')+'"></label><label>페이지 배경<input name="pageColor" type="color" value="'+roomColor(cfg.pageColor||'#f8f8f9')+'"></label></div><p class="meta">프로필 사진과 필명은 <a class="text-link" href="#/admin/profile">내 프로필</a>에서 변경합니다.</p></section><section class="panel"><div class="section-head"><h2>메뉴 편집</h2><button type="button" class="secondary small" id="add-menu">메뉴 추가</button></div><p class="meta">작가 공간은 항상 표시됩니다. 메뉴 순서와 이름을 자유롭게 바꿔 보세요.</p><div id="menu-editor-list"></div></section><section class="panel"><h2>미니룸</h2><label>미니룸 소개<input name="miniroomCaption" maxlength="160" value="'+esc(cfg.miniroomCaption)+'"></label><div class="form-grid"><label>벽 색상<input name="roomColor" type="color" value="'+color+'"></label><label>배경 이미지 URL<input name="miniroomImage" value="'+esc(cfg.miniroomImage)+'" placeholder="https://..."></label></div><label>배경 이미지 업로드<input id="room-file" type="file" accept="image/png,image/jpeg,image/webp"></label><div id="room-editor-preview"></div><div class="inline-controls"><select id="room-prop" aria-label="소품 종류">'+Object.entries(roomProps).map(([k,v])=>'<option value="'+k+'">'+v.icon+' '+v.label+'</option>').join('')+'</select><button type="button" class="secondary small" id="add-prop">소품 추가</button><button type="button" class="secondary small" id="remove-prop" disabled>선택 소품 삭제</button></div><div class="inline-controls" id="room-nudge"><button type="button" class="secondary small" data-dx="-5" data-dy="0">왼쪽</button><button type="button" class="secondary small" data-dx="5" data-dy="0">오른쪽</button><button type="button" class="secondary small" data-dx="0" data-dy="-5">위</button><button type="button" class="secondary small" data-dx="0" data-dy="5">아래</button></div><p class="meta">소품을 선택하여 움직이거나 드래그해 위치를 바꿀 수 있습니다.</p></section><section class="panel"><div class="section-head"><h2>배경 음악</h2><button type="button" class="secondary small" id="add-track">곡 추가</button></div><p class="meta">재생 가능한 직접 오디오 주소 또는 사용 권한이 있는 음악 파일을 올릴 수 있습니다. 파일당 20MB 이하. 방문자가 직접 재생 버튼을 누릅니다.</p><div id="track-editor-list"></div></section><div class="settings-save"><button type="submit" id="save-site">사이트 설정 저장</button><span id="settings-status" role="status"></span></div><div class="error" id="settings-error" role="alert"></div></form></div>';
 }
 async function uploadSiteMedia(file,kind){
   if(!siteAdmin||!user)throw Error('관리자 권한이 필요합니다.');
@@ -808,14 +813,100 @@ async function init(){
     db=createClient(cfg.supabaseUrl,cfg.supabaseKey);
     try{await loadSiteSettings();}catch(e){console.warn('Site settings could not load',e)}
   }
-  const name=cfg.siteName||'Novel Land';
-  $('#brand-name').textContent=name;$('#footer-name').textContent=name;$('#year').textContent=new Date().getFullYear();document.documentElement.dataset.theme=['magic','paper','forest','night'].includes(cfg.theme)?cfg.theme:'paper';
-  document.documentElement.dataset.font=cfg.fontStyle||'default';
-  if(cfg.customColors){const accent=roomColor(cfg.accentColor),bg=roomColor(cfg.pageColor);const rgb=accent.match(/[0-9a-f]{2}/ig).map(x=>parseInt(x,16));const l=(rgb[0]*299+rgb[1]*587+rgb[2]*114)/1000;document.documentElement.style.setProperty('--accent',accent);document.documentElement.style.setProperty('--accentText',l>155?'#151515':'#fff');document.documentElement.style.setProperty('--bg',bg);}
-  initCounter();initProfileAndSurfing();initBgm();updateMenus();
-  const bgmNote=$('#bgm-note');if(bgmNote)bgmNote.textContent='재생 버튼으로 배경 음악을 들을 수 있습니다.';
-  if(demo){admin=true;const banner=$('#mode-banner');banner.hidden=false;banner.textContent='템플릿 미리보기 · 브라우저에만 저장 · Supabase 미연결';}
-  else loadOwnerProfile();
+  cfg.siteName='Miette';cfg.tagline='Little pieces of life.';const name='Miette';
+  $('#brand-name').textContent=name;$('#footer-name').textContent=name;$('#year').textContent=new Date().getFullYear();document.documentElement.dataset.theme='rococo';
+  initBgm();mietteMenus();updateActiveTab(false);
+  if(demo){admin=true;const banner=$('#mode-banner');banner.hidden=false;banner.textContent='미리보기 · 실제 서버 미연결';}
+  else {try{await checkAuthor();}catch(e){console.warn('로그인 상태 확인 실패',e);}if(user&&sessionStorage.getItem('miette-return')){location.hash=mietteReturn();return;}}
   await render();
 }
+// New Miette features. Existing novel, board, image and music APIs are retained.
+const mietteThemes={rococo:'로코코',editorial:'일본 잡지',vintage:'빈티지',oldmoney:'올드머니',pop:'팝 & 키치',y2k:'Y2K',dreamy:'몽환'};
+const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const mietteNav=[['홈','#/'],['다이어리','#/board/diary'],['웹소설','#/works'],['갤러리','#/board/photos'],['영상','#/board/videos'],['방명록','#/guestbook'],['더 많은 기록','#/boards']];
+function mietteMenus(){
+  $('.m-nav').innerHTML=mietteNav.map(([label,href])=>'<a class="cy-tab" data-route="'+href+'" href="'+href+'">'+label+'</a>').join('');
+  $('#account-link').textContent=user?'내 작업실':'로그인 / 가입';
+}
+function mietteAvatar(p){return p.avatar_url&&urlSafe(p.avatar_url)?'<img class="m-avatar" src="'+esc(urlSafe(p.avatar_url))+'" loading="lazy" alt="">':'<span class="m-avatar">'+esc(p.display_name.slice(0,1))+'</span>';}
+function mietteSection(title,href,label){return '<div class="m-section-heading"><h2>'+esc(title)+'</h2>'+(href?'<a href="'+esc(href)+'">'+esc(label||'전체 보기')+' →</a>':'')+'</div>';}
+async function miettePosts(key,owner=null,limit=6){
+  if(demo)return [];
+  const b=await getBoard(key);if(!b)return [];
+  let q=db.from('board_posts').select('id,title,body,image_paths,created_at,author_id,video_url').eq('visibility','public').eq('board_id',b.id).order('created_at',{ascending:false}).limit(limit);
+  if(owner)q=q.eq('author_id',owner);
+  return checked(await q);
+}
+function miettePostList(posts){return posts.length?'<div class="m-list-preview">'+posts.map(p=>'<a href="#/post/'+esc(p.id)+'"><span>'+esc(p.title)+'</span><span class="meta">'+date(p.created_at)+'</span></a>').join('')+'</div>':'<p class="meta">아직 공개된 기록이 없어요.</p>';}
+async function mietteGallery(posts,writeHref='#/board/photos'){
+  if(!posts.length)return '<div class="empty">아직 공개된 사진이 없습니다. <a class="m-link" href="'+esc(writeHref)+'">갤러리 보기</a></div>';
+  const paths=posts.map(p=>p.image_paths?.[0]).filter(Boolean),urls=await imageLinks(paths),map=new Map(paths.map((p,i)=>[p,urls[i]]));
+  return '<div class="m-grid">'+posts.map(p=>'<a href="#/post/'+esc(p.id)+'"><div class="m-gallery-visual">'+(p.image_paths?.[0]?imageMarkup(map.get(p.image_paths[0]),p.title):'<span>Image</span>')+'</div><h3>'+esc(p.title)+'</h3><span class="meta">'+date(p.created_at)+'</span></a>').join('')+'</div>';
+}
+function mietteBook(w){return '<a class="book" href="#/work/'+esc(w.id)+'">'+cover(w)+'<div class="book-info"><h3>'+esc(w.title)+'</h3><p class="meta">'+esc(authorDisplay(w))+' · '+esc(w.genre||'')+'</p></div></a>';}
+async function mietteHome(){
+ const [works,diaries,photos,videos]=await Promise.all([api.works(),miettePosts('diary',null,4),miettePosts('photos',null,6),miettePosts('videos',null,3)]);
+ const w=works[0];
+ return '<section class="m-entrance"><h1>Miette</h1><p>Little pieces of life.</p><div class="m-hero-actions"><a href="#/authors">다른 공간 둘러보기</a><a href="#/admin">나의 공간 만들기</a></div></section>'+
+ '<section class="m-section">'+mietteSection('The Journal.','#/boards','모든 기록')+'<div class="m-magazine"><div class="m-feature">'+(w?'<a href="#/work/'+esc(w.id)+'">'+cover(w)+'</a><div><span class="m-label">Featured novel</span><h3><a href="#/work/'+esc(w.id)+'">'+esc(w.title)+'</a></h3><p class="description">'+esc(w.description)+'</p><a class="m-link" href="#/work/'+esc(w.id)+'">작품 읽기 →</a></div>':'<div class="cover"><div class="cover-placeholder"><span>Novels</span></div></div><div><span class="m-label">Novel</span><h3>이야기를 펼치다</h3><p>아직 공개된 작품이 없습니다.</p><a class="m-link" href="#/works">웹소설 서재 →</a></div>')+'</div><div class="m-mag-side"><article class="m-edition"><span class="m-label">Dear Diary</span>'+miettePostList(diaries)+'<a class="m-link" href="#/board/diary">다이어리 보기 →</a></article><article class="m-edition"><span class="m-label">Moving Pictures</span>'+miettePostList(videos)+'<a class="m-link" href="#/board/videos">영상 보기 →</a></article><article class="m-edition"><span class="m-label">Guestbook</span><p>방문한 공간에 짧은 인사를 남겨보세요.</p><a class="m-link" href="#/guestbook">한 줄 남기기 →</a></article></div></div></section>'+
+ '<section class="m-section">'+mietteSection('The Gallery.','#/board/photos','갤러리')+await mietteGallery(photos)+'</section>';
+}
+async function miettePeople(){
+ if(demo)return empty('실제 연결 후 개인 공간을 둘러볼 수 있습니다.');
+ const people=checked(await db.from('author_profiles').select('user_id,display_name,avatar_url,bio').order('display_name').limit(100));
+ return mietteSection('Spaces','#/admin','내 공간')+(people.length?'<div class="m-profile-list">'+people.map(p=>'<a class="m-person" href="#/space/'+esc(p.user_id)+'">'+mietteAvatar(p)+'<h3>'+esc(p.display_name)+'</h3><span class="meta">'+esc((p.bio||'').slice(0,90))+'</span></a>').join('')+'</div>':empty('아직 개설된 공간이 없습니다.'));
+}
+async function mietteSpace(owner){
+ if(demo||!uuidPattern.test(owner))return empty('공간을 찾을 수 없습니다.');
+ const p=checked(await db.from('author_profiles').select('*').eq('user_id',owner).maybeSingle());if(!p)return empty('공간을 찾을 수 없습니다.');
+ const [works,diaries,photos,videos]=await Promise.all([api.works(),miettePosts('diary',owner,8),miettePosts('photos',owner,9),miettePosts('videos',owner,8)]);
+ const own=works.filter(w=>w.author_id===owner);
+ const special=checked(await db.from('boards').select('id,title,description,layout,key').eq('owner_id',owner).eq('visibility','public'));
+ return '<div data-space-theme="'+esc(p.theme||'rococo')+'"><section class="m-profile">'+mietteAvatar(p)+'<h1>'+esc(p.display_name)+'</h1><p>'+esc(p.bio)+'</p><div class="actions" style="justify-content:center"><a class="button secondary" href="#/guestbook/'+esc(owner)+'">방명록</a>'+(p.music_url?'<button id="space-music" data-url="'+esc(p.music_url)+'" data-title="'+esc(p.music_title||p.display_name+'의 음악')+'">공간의 음악 듣기</button>':'')+(user?.id===owner?'<a class="button" href="#/admin/profile">공간 꾸미기</a>':'')+'</div></section><section class="m-section">'+mietteSection('Journal')+'<div class="m-magazine"><div><h3>웹소설</h3>'+(own.length?'<div class="library">'+own.slice(0,6).map(mietteBook).join('')+'</div>':empty('공개된 소설이 없습니다.'))+'</div><div><h3>다이어리</h3>'+miettePostList(diaries)+'<h3>영상</h3>'+miettePostList(videos)+'</div></div></section>'+(special.length?'<section class="m-section">'+mietteSection('Collections')+boardCards(special)+'</section>':'')+'<section class="m-section">'+mietteSection('Gallery')+await mietteGallery(photos)+'</section></div>';
+}
+function mietteBindSpace(){
+ const el=$('[data-space-theme]');if(el&&mietteThemes[el.dataset.spaceTheme])document.documentElement.dataset.theme=el.dataset.spaceTheme;
+ const b=$('#space-music');if(b)b.onclick=()=>{let u=urlSafe(b.dataset.url);if(!u||!u.startsWith('https:'))return toast('음악 주소가 올바르지 않습니다.');const a=$('#bgm-audio');a.src=u;$('#bgm-toggle').disabled=false;$('#bgm-toggle').onclick=()=>{if(a.paused)a.play().then(()=>{$('#bgm-toggle').textContent='일시정지';$('#bgm-status').textContent='PLAYING'}).catch(e=>toast(formatError(e)));else{a.pause();$('#bgm-toggle').textContent='재생';$('#bgm-status').textContent='PAUSED'}};$('#bgm-title').textContent=b.dataset.title;$('#bgm-artist').textContent='개인 공간';$('#bgm-select').selectedIndex=-1;a.play().then(()=>{$('#bgm-toggle').textContent='일시정지';$('#bgm-status').textContent='PLAYING'}).catch(()=>toast('음악을 재생할 수 없습니다.'));};
+}
+function mietteVideoInfo(raw){
+ if(!raw)return null;
+ try{const u=new URL(raw);if(u.protocol!=='https:')return null;let videoId=null;
+ if(['youtube.com','www.youtube.com','m.youtube.com'].includes(u.hostname)){videoId=u.searchParams.get('v');if(!videoId&&/^\/(shorts|embed)\//.test(u.pathname))videoId=u.pathname.split('/')[2];}
+ if(u.hostname==='youtu.be')videoId=u.pathname.slice(1).split('/')[0];
+ if(videoId&&/^[A-Za-z0-9_-]{11}$/.test(videoId))return {type:'youtube',url:'https://www.youtube-nocookie.com/embed/'+videoId};
+ if(/\.(mp4|webm|ogg)$/i.test(u.pathname))return {type:'file',url:u.href};
+ return null;}catch{return null;}
+}
+function mietteVideoMarkup(raw){const v=mietteVideoInfo(raw);return v?'<button type="button" class="m-video-load" data-video-type="'+v.type+'" data-video-url="'+esc(v.url)+'">▶ 영상 재생</button>':'';}
+function mietteBindVideos(){app.querySelectorAll('[data-video-url]').forEach(b=>b.onclick=()=>{const isYT=b.dataset.videoType==='youtube',el=document.createElement(isYT?'iframe':'video');el.className='m-video';el.src=b.dataset.videoUrl;if(isYT){el.title='YouTube 영상';el.allow='autoplay; encrypted-media; picture-in-picture';el.allowFullscreen=true;el.referrerPolicy='strict-origin-when-cross-origin';}else{el.controls=true;el.preload='metadata';}b.replaceWith(el);});}
+function mietteEntryTime(t){return t?new Date(t).toLocaleString('ko-KR',{dateStyle:'medium',timeStyle:'short'}):'';}
+function mietteLoginLink(){return '<a class="m-link" data-comment-login href="#/admin">로그인하고 댓글 남기기 →</a>';}
+async function mietteComments(kind,target,owner){
+ if(demo)return '';
+ const col=kind==='post'?'post_id':'chapter_id';
+ const rows=checked(await db.from('miette_comments').select('id,author_id,body,created_at').eq(col,target).order('created_at',{ascending:true}).limit(100));
+ const ids=[...new Set(rows.map(r=>r.author_id))];
+ const people=ids.length?checked(await db.from('author_profiles').select('user_id,display_name').in('user_id',ids)):[];
+ const names=new Map(people.map(p=>[p.user_id,p.display_name]));
+ return '<section class="m-interaction"><h2>Comments.</h2><p class="meta">댓글 '+rows.length+'개</p>'+(user&&!user.is_anonymous?'<form id="m-comment-form" class="form" data-target="'+esc(target)+'" data-column="'+col+'"><label>댓글<textarea name="body" rows="3" required maxlength="1000" placeholder="댓글을 남겨 주세요."></textarea></label><div class="actions"><button type="submit">댓글 등록</button></div><p class="error" role="alert"></p></form>':mietteLoginLink())+(rows.length?rows.map(r=>'<article class="m-entry"><div class="m-entry-head"><strong>'+esc(names.get(r.author_id)||'회원')+'</strong><span class="meta">'+mietteEntryTime(r.created_at)+'</span></div><p>'+esc(r.body)+'</p>'+(user?.id===r.author_id?'<button class="secondary small" data-edit-comment="'+esc(r.id)+'" data-body="'+esc(r.body)+'">수정</button> ':'')+(user&&(user.id===r.author_id||user.id===owner||siteAdmin)?'<button class="danger small" data-delete-comment="'+esc(r.id)+'">삭제</button>':'')+'</article>').join(''):'<p class="meta">첫 댓글을 남겨보세요.</p>')+'</section>';
+}
+async function mietteGuestbook(owner=cfg.ownerProfileId){
+ if(demo)return empty('방명록은 실제 연결 후 사용할 수 있습니다.');
+ if(!uuidPattern.test(owner||''))return empty('공간을 찾을 수 없습니다.');
+ const p=checked(await db.from('author_profiles').select('user_id,display_name').eq('user_id',owner).maybeSingle());if(!p)return empty('방명록을 찾을 수 없습니다.');
+ const rows=checked(await db.from('miette_guestbook').select('*').eq('owner_id',owner).order('created_at',{ascending:false}).limit(100));
+ return '<section class="m-interaction"><h2>Guestbook.</h2><p class="meta"><a class="m-link" href="#/space/'+esc(owner)+'">'+esc(p.display_name)+'님의 공간</a> · 로그인 없이 남기는 한 줄</p><form id="m-guest-form" class="form" data-owner="'+esc(owner)+'"><label>닉네임 (선택)<input name="nickname" maxlength="40" placeholder="익명"></label><label>한 줄 남기기<input name="body" maxlength="150" required placeholder="짧은 인사를 남겨 주세요."></label><label hidden>이 항목은 비워 주세요<input name="website" tabindex="-1" autocomplete="off"></label><div class="actions"><button type="submit">흔적 남기기</button></div><p class="error" role="alert"></p></form>'+rows.map(r=>'<article class="m-entry"><div class="m-entry-head"><strong>'+esc(r.nickname)+'</strong><span class="meta">'+mietteEntryTime(r.created_at)+'</span></div><p>'+esc(r.body)+'</p>'+(user&&(user.id===owner||siteAdmin)?'<button class="danger small" data-delete-guest="'+esc(r.id)+'">삭제</button>':'')+'</article>').join('')+(!rows.length?'<p class="meta">아직 남겨진 인사가 없습니다.</p>':'')+(owner===cfg.ownerProfileId?'<p><a class="m-link" href="#/board/guestbook">기존 방명록 기록 보기</a></p>':'')+'</section>';
+}
+function mietteBindSocial(){
+ const login=$('[data-comment-login]');if(login)login.onclick=()=>sessionStorage.setItem('miette-return',location.hash);
+ const cf=$('#m-comment-form');if(cf)cf.onsubmit=async e=>{e.preventDefault();const b=$('button',cf);b.disabled=true;try{const body=value('body',cf).trim();if(!body)throw Error('댓글을 입력해 주세요.');checked(await db.from('miette_comments').insert({[cf.dataset.column]:cf.dataset.target,body}));toast('댓글을 남겼습니다.');render()}catch(e){$('.error',cf).textContent=formatError(e);b.disabled=false}};
+ const gf=$('#m-guest-form');if(gf)gf.onsubmit=async e=>{e.preventDefault();const b=$('button',gf);b.disabled=true;try{if(value('website',gf))throw Error('잠시 후 다시 시도해 주세요.');const body=value('body',gf).trim(),nickname=value('nickname',gf).trim()||'익명';if(!body)throw Error('메시지를 입력해 주세요.');checked(await db.from('miette_guestbook').insert({owner_id:gf.dataset.owner,nickname,body}));toast('방명록을 남겼습니다.');render()}catch(e){$('.error',gf).textContent=formatError(e);b.disabled=false}};
+ app.querySelectorAll('[data-delete-comment],[data-delete-guest]').forEach(b=>b.onclick=async()=>{if(!confirm('이 기록을 삭제할까요?'))return;b.disabled=true;try{const comment=!!b.dataset.deleteComment;checked(await db.from(comment?'miette_comments':'miette_guestbook').delete().eq('id',comment?b.dataset.deleteComment:b.dataset.deleteGuest).select('id').single());render()}catch(e){toast(formatError(e));b.disabled=false}});
+ app.querySelectorAll('[data-edit-comment]').forEach(b=>b.onclick=async()=>{const body=prompt('댓글 수정 (1000자 이내)',b.dataset.body)?.trim();if(!body||body.length>1000)return;try{checked(await db.from('miette_comments').update({body}).eq('id',b.dataset.editComment).select('id').single());render()}catch(e){toast(formatError(e))}});
+}
+function mietteBindGoogle(){const b=$('#google-login');if(b)b.onclick=async()=>{b.disabled=true;try{checked(await db.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}}));}catch(e){toast('Google 로그인 설정을 확인해 주세요. '+formatError(e));b.disabled=false}};}
+function mietteReturn(){const r=sessionStorage.getItem('miette-return');sessionStorage.removeItem('miette-return');return r&&/^#\/(post|read)\//.test(r)?r:'#/admin';}
+
+function mietteBindDiary(){const m=$('#diary-month');if(!m)return;const list=[...app.querySelectorAll('[data-month]')];const apply=()=>{for(const row of list)row.hidden=!!m.value&&row.dataset.month!==m.value;$('#diary-empty').hidden=list.some(x=>!x.hidden)};m.onchange=apply;$('#diary-all').onclick=()=>{m.value='';apply()};}
 init().catch(bad);
+
